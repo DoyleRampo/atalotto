@@ -62,7 +62,7 @@ npm run ios:open
 - `npm run ios:sync`：`index.html`・`css/`・`js/` を `www/` にコピーし、iOS プロジェクトへ反映します。Web 側を変更したら毎回実行します。
 - `npm run ios:open`：Xcode でプロジェクトを開きます。Xcode の「Signing & Capabilities」でチームを選ぶと、実機やシミュレーターで動かせます。
 
-**バンドルID の変更**：今は仮の `com.example.atalotto` です。App Store Connect で登録したものに合わせて、次の 2 か所を書き換えてください。
+**バンドルID**：`com.doyle.atalotto`（App Store Connect に登録済み）。変えるときは、次の 2 か所を書き換えてください。
 
 - `capacitor.config.json` の `appId`
 - Xcode の App ターゲット → General → Bundle Identifier
