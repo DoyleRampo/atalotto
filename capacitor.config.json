@@ -1,0 +1,9 @@
+{
+  "appId": "com.example.atalotto",
+  "appName": "アタロット",
+  "webDir": "www",
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#0e0f12"
+  }
+}

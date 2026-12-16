@@ -214,7 +214,10 @@
     }
   }
   function save() {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(S)); } catch (e) { /* 容量超過などは無視 */ }
+    const json = JSON.stringify(S);
+    try { localStorage.setItem(STORAGE_KEY, json); } catch (e) { /* 容量超過などは無視 */ }
+    // iOS アプリでは端末側の保存領域にも書く（js/boot.js）
+    if (window.AtalottoStore) window.AtalottoStore.persist(json);
   }
   let S = load();
 
@@ -1460,6 +1463,7 @@
         closeModal();
         stopDraw();
         localStorage.removeItem(STORAGE_KEY);
+        if (window.AtalottoStore) window.AtalottoStore.clear();
         S = defaultState();
         sel.lines = [[]]; sel.active = 0;
         view = 'home';
@@ -1507,6 +1511,8 @@
   }, 1000);
   setInterval(save, 30000);
   window.addEventListener('beforeunload', save);
+  // iOS アプリでは beforeunload が来ないので、画面が裏に回ったときにも保存する
+  document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
 
   // =====================================================================
   // 起動

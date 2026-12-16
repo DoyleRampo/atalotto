@@ -41,12 +41,48 @@ python3 -m http.server 8765
 
 起動したら http://localhost:8765 を開きます。
 
+## iOS アプリ（Capacitor）
+
+Web 版のファイルを [Capacitor](https://capacitorjs.com/) で iOS アプリに包んでいます。ビルドには Mac が必要です。
+
+**必要なもの**：Xcode 26 以上、Node.js 24 以上
+
+```bash
+npm install
+```
+
+```bash
+npm run ios:sync
+```
+
+```bash
+npm run ios:open
+```
+
+- `npm run ios:sync`：`index.html`・`css/`・`js/` を `www/` にコピーし、iOS プロジェクトへ反映します。Web 側を変更したら毎回実行します。
+- `npm run ios:open`：Xcode でプロジェクトを開きます。Xcode の「Signing & Capabilities」でチームを選ぶと、実機やシミュレーターで動かせます。
+
+**バンドルID の変更**：今は仮の `com.example.atalotto` です。App Store Connect で登録したものに合わせて、次の 2 か所を書き換えてください。
+
+- `capacitor.config.json` の `appId`
+- Xcode の App ターゲット → General → Bundle Identifier
+
+**iOS 版だけの設定**
+
+- 保存データは localStorage に加えて、端末側の保存領域（Capacitor Preferences）にも書きます（`js/boot.js`）。iOS が WebView のデータを消しても、起動時に戻します。
+- 縦向きのみ・iPhone のみ・ダークモード固定です。
+- アプリアイコン（`ios/App/App/Assets.xcassets/AppIcon.appiconset`）は、まだ Capacitor の仮アイコンです。
+
 ## ファイル構成
 
 ```
 index.html      画面の骨組み
 css/style.css   見た目
+js/boot.js      起動処理（iOS 版の保存データの復元）
 js/app.js       抽選・当たり判定・お金・画面のすべて
+scripts/        iOS 用に Web のファイルを www/ へコピーするスクリプト
+ios/            iOS アプリの Xcode プロジェクト（Capacitor）
+capacitor.config.json  Capacitor の設定
 仕様書.md        アプリの仕様書
 ```
 

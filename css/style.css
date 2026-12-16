@@ -36,6 +36,8 @@ small, .muted { color: var(--text-2); }
   position: sticky; top: 0; z-index: 20;
   display: flex; align-items: center; gap: 1rem; flex-wrap: wrap;
   padding: .6rem 1rem;
+  /* iPhone のノッチ・角丸を避ける（対応していない環境では 0 になる） */
+  padding: calc(.6rem + env(safe-area-inset-top)) calc(1rem + env(safe-area-inset-right)) .6rem calc(1rem + env(safe-area-inset-left));
   background: rgba(14, 15, 18, .92);
   backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--line);
@@ -52,6 +54,7 @@ small, .muted { color: var(--text-2); }
 .tabs {
   display: flex; gap: .25rem; overflow-x: auto;
   padding: .5rem 1rem; border-bottom: 1px solid var(--line);
+  padding: .5rem calc(1rem + env(safe-area-inset-right)) .5rem calc(1rem + env(safe-area-inset-left));
   scrollbar-width: none;
 }
 .tabs button {
@@ -60,8 +63,8 @@ small, .muted { color: var(--text-2); }
 }
 .tabs button.active { background: var(--surface-2); color: var(--text); font-weight: 700; }
 
-main { max-width: 980px; margin: 0 auto; padding: 1rem; min-height: 60vh; }
-.footer { max-width: 980px; margin: 2rem auto; padding: 0 1rem 2rem; font-size: .75rem; color: var(--text-2); }
+main { max-width: 980px; margin: 0 auto; padding: 1rem calc(1rem + env(safe-area-inset-right)) 1rem calc(1rem + env(safe-area-inset-left)); min-height: 60vh; }
+.footer { max-width: 980px; margin: 2rem auto; padding: 0 1rem calc(2rem + env(safe-area-inset-bottom)); font-size: .75rem; color: var(--text-2); }
 
 /* ---------- common ---------- */
 .card {
@@ -270,7 +273,7 @@ details summary { cursor: pointer; color: var(--text-2); font-size: .9rem; margi
 .modal-card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 1.3rem; width: min(520px, 100%); max-height: 88vh; overflow: auto; }
 .modal-card h2 { margin-top: 0; }
 .modal-actions { display: flex; gap: .5rem; justify-content: flex-end; margin-top: 1rem; }
-.toasts { position: fixed; z-index: 60; left: 50%; bottom: 1rem; transform: translateX(-50%); display: flex; flex-direction: column; gap: .4rem; align-items: center; width: min(92vw, 460px); }
+.toasts { position: fixed; z-index: 60; left: 50%; bottom: calc(1rem + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; flex-direction: column; gap: .4rem; align-items: center; width: min(92vw, 460px); }
 .toast { background: #2a2c33; border: 1px solid #3a3d46; padding: .6rem 1rem; border-radius: 10px; font-size: .9rem; box-shadow: 0 6px 20px rgba(0,0,0,.4); animation: toast-in .25s ease; }
 .toast.warn { border-color: var(--warn); }
 .toast.good { border-color: var(--good); }
