@@ -90,6 +90,26 @@ npm run ios:open
 - AI レポートはローカルの `server.py` が必要なため、iOS 版では使えません（日記と端末内の集計は使えます）。
 - アプリアイコン（`ios/App/App/Assets.xcassets/AppIcon.appiconset`）は、まだ Capacitor の仮アイコンです。
 
+## TestFlight への自動アップロード
+
+`develop` にプッシュすると、GitHub Actions（`.github/workflows/testflight.yml`）が Mac 上で iOS アプリをビルドし、TestFlight にアップロードします。Markdown だけの変更では動きません。Actions タブの「TestFlight」から手動でも実行できます。
+
+**はじめに一度だけ必要な設定**
+
+1. App Store Connect →「ユーザとアクセス」→「統合」→「App Store Connect API」で、チームキーを作ります。アクセス権は **Admin** にします（自動署名で配布証明書を作るため）。
+2. ダウンロードした `AuthKey_XXXX.p8`、Key ID、Issuer ID を、GitHub のリポジトリの Settings → Secrets and variables → Actions に登録します。
+
+   | シークレット名 | 中身 |
+   |---|---|
+   | `APP_STORE_CONNECT_KEY_ID` | Key ID |
+   | `APP_STORE_CONNECT_ISSUER_ID` | Issuer ID |
+   | `APP_STORE_CONNECT_KEY_P8` | `.p8` ファイルの中身（`-----BEGIN PRIVATE KEY-----` から最後の行まで全部） |
+   | `APPLE_TEAM_ID` | Team ID（Apple Developer の Membership に表示） |
+
+3. App Store Connect に、バンドルID `com.doyle.atalotto` のアプリを作っておきます。
+
+**ビルド番号**：`<実行番号>.<試行回数>`（例 `12.1`）を自動で付けます。バージョン（例 `1.0`）を上げるときは、Xcode の App ターゲット → General → Version を変えます。
+
 ## ファイル構成
 
 ```
@@ -104,6 +124,7 @@ server.py       ローカル配信と OpenAI Responses API への接続
 scripts/        iOS 用に Web のファイルを www/ へコピーするスクリプト
 ios/            iOS アプリの Xcode プロジェクト（Capacitor）
 capacitor.config.json  Capacitor の設定
+.github/workflows/testflight.yml  develop へのプッシュで TestFlight にアップロード
 仕様書.md        アプリの仕様書
 ```
 

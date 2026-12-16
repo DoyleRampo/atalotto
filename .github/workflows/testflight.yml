@@ -1,0 +1,98 @@
+# develop にプッシュされたら、iOS アプリをビルドして TestFlight にアップロードする。
+#
+# 必要なリポジトリのシークレット（Settings → Secrets and variables → Actions）
+#   APP_STORE_CONNECT_KEY_ID     App Store Connect API キーの Key ID
+#   APP_STORE_CONNECT_ISSUER_ID  同じく Issuer ID
+#   APP_STORE_CONNECT_KEY_P8     ダウンロードした AuthKey_XXXX.p8 の中身（全文）
+#   APPLE_TEAM_ID                Apple Developer の Team ID
+#
+# 署名は Xcode の自動署名（クラウド管理の配布証明書）を使う。
+# そのため API キーのアクセス権は「Admin」にする。
+name: TestFlight
+
+on:
+  push:
+    branches: [develop]
+    paths-ignore:
+      - '**/*.md'
+  workflow_dispatch:
+
+# 続けてプッシュしたときは、古いビルドを止めて新しいほうだけアップロードする
+concurrency:
+  group: testflight-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  testflight:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 作業用のパスを決める
+        run: |
+          echo "KEY_PATH=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
+          echo "ARCHIVE_PATH=$RUNNER_TEMP/App.xcarchive" >> "$GITHUB_ENV"
+          echo "EXPORT_PATH=$RUNNER_TEMP/export" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Web のファイルを iOS プロジェクトへ反映
+        run: |
+          npm ci
+          npm run build
+          npx cap sync ios
+
+      - name: App Store Connect API キーを置く
+        env:
+          KEY_P8: ${{ secrets.APP_STORE_CONNECT_KEY_P8 }}
+        run: |
+          if [ -z "$KEY_P8" ]; then
+            echo "::error::シークレット APP_STORE_CONNECT_KEY_P8 が設定されていません"
+            exit 1
+          fi
+          printf '%s\n' "$KEY_P8" > "$KEY_PATH"
+
+      - name: Xcode のバージョン
+        run: xcodebuild -version
+
+      - name: アーカイブ
+        run: |
+          # ビルド番号は実行ごとに増える番号にする（再実行でも重ならないよう試行回数を付ける）
+          BUILD_NUMBER="${{ github.run_number }}.${{ github.run_attempt }}"
+          echo "ビルド番号: $BUILD_NUMBER"
+          xcodebuild archive \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$ARCHIVE_PATH" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY_PATH" \
+            -authenticationKeyID "${{ secrets.APP_STORE_CONNECT_KEY_ID }}" \
+            -authenticationKeyIssuerID "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}" \
+            DEVELOPMENT_TEAM="${{ secrets.APPLE_TEAM_ID }}" \
+            CODE_SIGN_STYLE=Automatic \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER"
+
+      - name: TestFlight へアップロード
+        run: |
+          /usr/libexec/PlistBuddy -c "Add :teamID string ${{ secrets.APPLE_TEAM_ID }}" ios/App/ExportOptions.plist
+          xcodebuild -exportArchive \
+            -archivePath "$ARCHIVE_PATH" \
+            -exportPath "$EXPORT_PATH" \
+            -exportOptionsPlist ios/App/ExportOptions.plist \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY_PATH" \
+            -authenticationKeyID "${{ secrets.APP_STORE_CONNECT_KEY_ID }}" \
+            -authenticationKeyIssuerID "${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}"
+
+      - name: API キーを消す
+        if: always()
+        run: rm -f "$KEY_PATH"
