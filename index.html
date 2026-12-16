@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ロト練習アプリ</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">ロト練習</div>
+    <div class="wallet">
+      <span class="wallet-label">所持金</span>
+      <b id="money">0円</b>
+    </div>
+    <div id="status" class="status"></div>
+  </header>
+
+  <nav class="tabs" id="tabs">
+    <button data-act="nav" data-view="home">ホーム</button>
+    <button data-act="nav" data-view="play">購入</button>
+    <button data-act="nav" data-view="shop">ショップ</button>
+    <button data-act="nav" data-view="records">記録</button>
+    <button data-act="nav" data-view="history">履歴</button>
+    <button data-act="nav" data-view="achievements">実績</button>
+    <button data-act="nav" data-view="help">遊び方</button>
+    <button data-act="nav" data-view="settings">設定</button>
+  </nav>
+
+  <main id="main"></main>
+
+  <footer class="footer">
+    練習・娯楽用アプリです。実際の宝くじの購入・換金はできません。アプリ内のお金はすべて仮想のもので、現金や景品と交換できません。
+  </footer>
+
+  <div id="modal" class="modal" hidden>
+    <div class="modal-card" id="modal-card" role="dialog" aria-modal="true"></div>
+  </div>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+  <canvas id="fx" class="fx"></canvas>
+
+  <script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,1523 @@
+'use strict';
+(() => {
+  // =====================================================================
+  // 定数
+  // =====================================================================
+  const STORAGE_KEY = 'lotoPractice.v1';
+  const MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
+  const LOGIN_BONUS = 5000;
+  const STREAK_BONUS = 20000;
+  const STREAK_DAYS = 7;
+  const COOLDOWN = HOUR;
+  const MAX_LINES = 10;
+  const PASS_PRICE = 300000;
+  const PASS_DAYS = 7;
+  const PASS_DAILY_LIMIT = 24;
+  const REST_AFTER = 30 * MIN;
+  const LINE_LABELS = 'ABCDEFGHIJ';
+  const SET_BALLS = 'ABCDEFGHIJ';
+
+  const LOTTOS = {
+    loto7: {
+      id: 'loto7', name: 'ロト7', max: 37, pick: 7, bonus: 2, price: 300, color: '#e76624', schedule: '毎週金曜',
+      ranks: [
+        { rank: 1, main: 7, bonus: 0, prize: 600000000, cond: '本数字7個すべて一致' },
+        { rank: 2, main: 6, bonus: 1, prize: 7300000, cond: '本数字6個＋ボーナス数字1個一致' },
+        { rank: 3, main: 6, bonus: 0, prize: 730000, cond: '本数字6個一致' },
+        { rank: 4, main: 5, bonus: 0, prize: 9100, cond: '本数字5個一致' },
+        { rank: 5, main: 4, bonus: 0, prize: 1400, cond: '本数字4個一致' },
+        { rank: 6, main: 3, bonus: 1, prize: 1100, cond: '本数字3個＋ボーナス数字1個以上一致' },
+      ],
+    },
+    loto6: {
+      id: 'loto6', name: 'ロト6', max: 43, pick: 6, bonus: 1, price: 200, color: '#338ced', schedule: '毎週月・木曜',
+      ranks: [
+        { rank: 1, main: 6, bonus: 0, prize: 200000000, cond: '本数字6個すべて一致' },
+        { rank: 2, main: 5, bonus: 1, prize: 10000000, cond: '本数字5個＋ボーナス数字1個一致' },
+        { rank: 3, main: 5, bonus: 0, prize: 300000, cond: '本数字5個一致' },
+        { rank: 4, main: 4, bonus: 0, prize: 6800, cond: '本数字4個一致' },
+        { rank: 5, main: 3, bonus: 0, prize: 1000, cond: '本数字3個一致' },
+      ],
+    },
+    mini: {
+      id: 'mini', name: 'ミニロト', max: 31, pick: 5, bonus: 1, price: 200, color: '#0aac23', schedule: '毎週火曜',
+      ranks: [
+        { rank: 1, main: 5, bonus: 0, prize: 10000000, cond: '本数字5個すべて一致' },
+        { rank: 2, main: 4, bonus: 1, prize: 150000, cond: '本数字4個＋ボーナス数字1個一致' },
+        { rank: 3, main: 4, bonus: 0, prize: 10000, cond: '本数字4個一致' },
+        { rank: 4, main: 3, bonus: 0, prize: 1000, cond: '本数字3個一致' },
+      ],
+    },
+  };
+  const TYPE_ORDER = ['loto7', 'loto6', 'mini'];
+
+  // 確率と期待値を組合せで計算して各ロトに付与
+  function comb(n, k) {
+    if (k < 0 || k > n) return 0;
+    let r = 1;
+    for (let i = 1; i <= k; i++) r = r * (n - k + i) / i;
+    return Math.round(r);
+  }
+  function rankOf(L, m, b) {
+    for (const r of L.ranks) if (m === r.main && b >= r.bonus) return r;
+    return null;
+  }
+  for (const L of Object.values(LOTTOS)) {
+    const N = L.max, K = L.pick, B = L.bonus, others = N - K - B;
+    L.total = comb(N, K);
+    for (const r of L.ranks) r.ways = 0;
+    for (let m = 0; m <= K; m++) {
+      for (let b = 0; b <= Math.min(B, K - m); b++) {
+        const r = rankOf(L, m, b);
+        if (r) r.ways += comb(K, m) * comb(B, b) * comb(others, K - m - b);
+      }
+    }
+    L.ev = 0;
+    for (const r of L.ranks) { r.prob = r.ways / L.total; L.ev += r.prize * r.prob; }
+    L.bigWinRank = L.id === 'mini' ? 3 : 4; // 高速抽選でも通常演出に戻す等級
+  }
+
+  const ACHIEVEMENTS = [
+    { id: 'first_play', name: 'はじめての参加', desc: 'はじめて宝くじを買う', reward: 5000, test: s => s.stats.plays >= 1 },
+    { id: 'all_types', name: '3種類すべてに参加', desc: 'ロト7・ロト6・ミニロトをすべて買う', reward: 10000, test: s => Object.keys(s.stats.typesPlayed).length >= 3 },
+    { id: 'first_win', name: 'はじめての当選', desc: 'どの等級でもよいので当たる', reward: 5000, test: s => s.stats.winLines >= 1 },
+    { id: 'tickets_100', name: '累計100口', desc: '累計100口購入する', reward: 20000, test: s => s.stats.tickets >= 100 },
+    { id: 'tickets_1000', name: '累計1,000口', desc: '累計1,000口購入する', reward: 50000, test: s => s.stats.tickets >= 1000 },
+    { id: 'login_30', name: '30日ログイン', desc: '30日ログインする（連続でなくてよい）', reward: 50000, test: s => s.loginDays >= 30 },
+    { id: 'rank3', name: '3等以上に当選', desc: 'どのロトでも3等以上に当たる', reward: 100000, test: s => s.stats.bestRank > 0 && s.stats.bestRank <= 3 },
+  ];
+
+  const TITLES = [
+    { min: 1e8, name: '億り人' },
+    { min: 1e7, name: '大富豪' },
+    { min: 1e6, name: '高額当選者' },
+    { min: 1e5, name: '幸運の持ち主' },
+    { min: 1e4, name: '当たり慣れ' },
+    { min: 1000, name: '初当選' },
+    { min: 0, name: '見習い' },
+  ];
+
+  const SKINS = [
+    { id: 'ball-std', slot: 'ball', name: '標準', price: 0 },
+    { id: 'ball-metal', slot: 'ball', name: '金属調', price: 50000 },
+    { id: 'ball-pastel', slot: 'ball', name: 'パステル', price: 100000 },
+    { id: 'ball-gem', slot: 'ball', name: '宝石', price: 500000 },
+    { id: 'drum-std', slot: 'drum', name: '標準', price: 0 },
+    { id: 'drum-clear', slot: 'drum', name: '透明', price: 100000 },
+    { id: 'drum-wood', slot: 'drum', name: '木製', price: 300000 },
+    { id: 'drum-space', slot: 'drum', name: '宇宙', price: 1000000 },
+    { id: 'fx-none', slot: 'fx', name: 'なし', price: 0 },
+    { id: 'fx-confetti', slot: 'fx', name: '紙吹雪', price: 200000 },
+    { id: 'fx-fireworks', slot: 'fx', name: '花火', price: 5000000 },
+  ];
+  const SKIN_SLOTS = { ball: '玉のデザイン', drum: 'ドラムのデザイン', fx: '当選演出' };
+
+  // =====================================================================
+  // ユーティリティ
+  // =====================================================================
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+  const fmtYen = n => `${Math.round(n).toLocaleString('ja-JP')}円`;
+  const fmtSigned = n => (n > 0 ? '+' : n < 0 ? '−' : '±') + fmtYen(Math.abs(n));
+  const signClass = n => (n > 0 ? 'plus' : n < 0 ? 'minus' : '');
+  function fmtShort(n) {
+    const a = Math.abs(n), s = n < 0 ? '−' : '';
+    if (a >= 1e8) return `${s}${+(a / 1e8).toFixed(1)}億`;
+    if (a >= 1e4) return `${s}${+(a / 1e4).toFixed(a >= 1e5 ? 0 : 1)}万`;
+    return `${s}${Math.round(a).toLocaleString('ja-JP')}`;
+  }
+  const jstDate = ms => new Date(ms + 9 * HOUR).toISOString().slice(0, 10);
+  const today = () => jstDate(Date.now());
+  const fmtDateTime = ms => new Date(ms).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  function fmtDur(ms) {
+    const s = Math.max(0, Math.ceil(ms / 1000));
+    const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60;
+    if (d) return `${d}日${h}時間`;
+    if (h) return `${h}時間${m}分`;
+    return `${m}分${String(sec).padStart(2, '0')}秒`;
+  }
+  const pct = x => `${(x * 100).toFixed(1)}%`;
+  const oneIn = p => `1 / ${(1 / p).toLocaleString('ja-JP', { maximumFractionDigits: 1 })}`;
+
+  // 暗号論的乱数で 0..n-1 の一様な整数
+  function randInt(n) {
+    const buf = new Uint32Array(1);
+    const limit = Math.floor(0x100000000 / n) * n;
+    let x;
+    do { crypto.getRandomValues(buf); x = buf[0]; } while (x >= limit);
+    return x % n;
+  }
+  // 玉の山から戻さずに count 個取り出す
+  function takeBalls(max, count) {
+    const pool = Array.from({ length: max }, (_, i) => i + 1);
+    const out = [];
+    for (let i = 0; i < count; i++) out.push(pool.splice(randInt(pool.length), 1)[0]);
+    return out;
+  }
+  const sortNum = arr => [...arr].sort((a, b) => a - b);
+  const quickPick = L => sortNum(takeBalls(L.max, L.pick));
+
+  function decadeColor(n) {
+    return ['#f5d142', '#5aa9f0', '#f06a6a', '#8bd46a', '#b58cf0'][Math.floor(n / 10)] || '#f5d142';
+  }
+  function ballHTML(n, cls = '') {
+    return `<span class="ball skin-${S.skins.ball} ${cls}" style="--bc:${decadeColor(n)}" data-n="${n}">${n}</span>`;
+  }
+
+  // =====================================================================
+  // 状態の保存と読み込み
+  // =====================================================================
+  function defaultState() {
+    return {
+      version: 1,
+      money: 0,
+      lastBonusDate: null,
+      streak: 0,
+      loginDays: 0,
+      lastSeen: 0,
+      lastPlayAt: 0,
+      passUntil: 0,
+      passDay: null,
+      passCount: 0,
+      playDay: null,
+      playCount: 0,
+      skins: { owned: ['ball-std', 'drum-std', 'fx-none'], ball: 'ball-std', drum: 'drum-std', fx: 'fx-none' },
+      achievements: {},
+      settings: { sound: true, fast: true, dailyLimit: 0 },
+      stats: {
+        spent: 0, realCost: 0, won: 0, tickets: 0, plays: 0, winLines: 0, bestWin: 0, bestRank: 0,
+        typesPlayed: {},
+        ticketsByType: { loto7: 0, loto6: 0, mini: 0 },
+        ranks: { loto7: {}, loto6: {}, mini: {} },
+        firstJackpot: {},
+        daily: {},
+      },
+      plays: [],
+      ledger: [],
+      pending: null,
+    };
+  }
+  function merge(d, s) {
+    for (const k of Object.keys(s)) {
+      const dv = d[k], sv = s[k];
+      if (sv && typeof sv === 'object' && !Array.isArray(sv) && dv && typeof dv === 'object' && !Array.isArray(dv)) d[k] = merge(dv, sv);
+      else d[k] = sv;
+    }
+    return d;
+  }
+  function load() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      return raw ? merge(defaultState(), JSON.parse(raw)) : defaultState();
+    } catch (e) {
+      return defaultState();
+    }
+  }
+  function save() {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(S)); } catch (e) { /* 容量超過などは無視 */ }
+  }
+  let S = load();
+
+  function addLedger(kind, amount, note) {
+    S.money += amount;
+    S.ledger.unshift({ t: Date.now(), kind, amount, balance: S.money, note });
+    if (S.ledger.length > 1000) S.ledger.length = 1000;
+  }
+  const LEDGER_KINDS = { login: 'ログインボーナス', streak: '連続ログインボーナス', achievement: '実績報酬', purchase: '宝くじ購入', win: '当選金', pass: 'パス購入', skin: 'スキン購入' };
+
+  function dailyStat(date) {
+    if (!S.stats.daily[date]) S.stats.daily[date] = { spent: 0, won: 0 };
+    return S.stats.daily[date];
+  }
+
+  // =====================================================================
+  // ログインボーナス・日付の切り替え
+  // =====================================================================
+  let lastDayChecked = null;
+  function checkDaily() {
+    const now = Date.now();
+    const d = jstDate(now);
+    lastDayChecked = d;
+    const rolledBack = S.lastSeen && now < S.lastSeen - 5 * MIN;
+    S.lastSeen = Math.max(S.lastSeen, now);
+    if (rolledBack) {
+      save();
+      toast('端末の時計が過去に戻されたため、ログインボーナスは受け取れません。', 'warn');
+      return;
+    }
+    if (S.lastBonusDate === d) { save(); return; }
+
+    const yesterday = jstDate(now - DAY);
+    S.streak = S.lastBonusDate === yesterday ? S.streak + 1 : 1;
+    S.lastBonusDate = d;
+    S.loginDays += 1;
+    addLedger('login', LOGIN_BONUS, `${d} のログインボーナス`);
+    let streakGot = false;
+    if (S.streak % STREAK_DAYS === 0) {
+      addLedger('streak', STREAK_BONUS, `${S.streak}日連続ログイン`);
+      streakGot = true;
+    }
+    save();
+    const left = STREAK_DAYS - (S.streak % STREAK_DAYS);
+    showModal(`
+      <h2>今日のログインボーナス</h2>
+      <p class="money-big" style="text-align:center;color:var(--accent)">+${fmtYen(LOGIN_BONUS)}</p>
+      ${streakGot ? `<p class="notice pass">${S.streak}日連続ログイン達成！ 連続ログインボーナス <b>+${fmtYen(STREAK_BONUS)}</b></p>` : ''}
+      <p>連続ログイン <b>${S.streak}日目</b>。${streakGot ? '' : `あと${left}日で連続ログインボーナス ${fmtYen(STREAK_BONUS)}。`}</p>
+      <p class="muted">所持金：${fmtYen(S.money)}</p>
+      <div class="modal-actions"><button class="btn primary" data-act="modal-close">受け取る</button></div>
+    `);
+    checkAchievements();
+  }
+
+  // =====================================================================
+  // 参加できるかの判定
+  // =====================================================================
+  const passActive = (now = Date.now()) => now < S.passUntil;
+  const playsToday = () => (S.playDay === today() ? S.playCount : 0);
+  const passUsedToday = () => (S.passDay === today() ? S.passCount : 0);
+  const cooldownLeft = (now = Date.now()) => Math.max(0, S.lastPlayAt + COOLDOWN - now);
+
+  function canPlay() {
+    const now = Date.now();
+    if (S.pending) return { ok: false, msg: '抽選中です。' };
+    const lim = S.settings.dailyLimit;
+    if (lim > 0 && playsToday() >= lim) return { ok: false, msg: `今日の参加回数が、設定した上限（${lim}回）に達しました。` };
+    if (passActive(now)) {
+      if (passUsedToday() >= PASS_DAILY_LIMIT) return { ok: false, msg: `本日のパス利用回数（${PASS_DAILY_LIMIT}回）に達しました。0:00にリセットされます。` };
+      return { ok: true, pass: true, msg: `パス利用中：代金0円・待ち時間なし（本日 ${passUsedToday()}/${PASS_DAILY_LIMIT}回）` };
+    }
+    const cd = cooldownLeft(now);
+    if (cd > 0) return { ok: false, cooldown: cd, msg: `次の参加まで あと ${fmtDur(cd)}` };
+    return { ok: true, msg: '今すぐ参加できます。' };
+  }
+  function eligibilityHTML() {
+    const e = canPlay();
+    const cls = e.ok ? (e.pass ? 'pass' : 'ok') : 'warn';
+    const extra = !e.ok && e.cooldown && !passActive() ? `<br><small>買い放題パスがあれば待ち時間なしで参加できます。</small>` : '';
+    return `<div class="notice ${cls}">${e.msg}${extra}</div>`;
+  }
+
+  // =====================================================================
+  // 購入・判定・精算
+  // =====================================================================
+  function judge(L, nums, main, bonus) {
+    const m = nums.filter(n => main.includes(n)).length;
+    const b = nums.filter(n => bonus.includes(n)).length;
+    const r = rankOf(L, m, b);
+    return { m, b, rank: r ? r.rank : 0, prize: r ? r.prize : 0 };
+  }
+
+  function purchase(type, lines) {
+    const L = LOTTOS[type];
+    const now = Date.now();
+    const usePass = passActive(now);
+    const cost = usePass ? 0 : lines.length * L.price;
+    const order = takeBalls(L.max, L.pick + L.bonus);
+    const main = order.slice(0, L.pick);
+    const bonus = order.slice(L.pick);
+    const results = lines.map(nums => judge(L, nums, main, bonus));
+    const win = results.reduce((a, r) => a + r.prize, 0);
+    const best = results.reduce((a, r) => (r.rank && (!a || r.rank < a) ? r.rank : a), 0);
+    const fast = usePass && S.settings.fast;
+    const countdown = fast ? 3 : 10;
+
+    const d = today();
+    if (cost > 0) addLedger('purchase', -cost, `${L.name} ${lines.length}口`);
+    dailyStat(d).spent += cost;
+    S.stats.spent += cost;
+    S.stats.realCost += lines.length * L.price;
+    S.lastPlayAt = now;
+    if (S.playDay !== d) { S.playDay = d; S.playCount = 0; }
+    S.playCount += 1;
+    if (usePass) {
+      if (S.passDay !== d) { S.passDay = d; S.passCount = 0; }
+      S.passCount += 1;
+    }
+    S.pending = {
+      id: `${now.toString(36)}${randInt(1e6).toString(36)}`,
+      type, lines: lines.map(sortNum), order, main, bonus,
+      set: SET_BALLS[randInt(SET_BALLS.length)],
+      results, win, best, cost, realCost: lines.length * L.price,
+      usePass, fast, bigWin: best > 0 && best <= L.bigWinRank,
+      at: now, drawAt: now + countdown * 1000,
+    };
+    noteActivity(now);
+    save();
+  }
+
+  function settle() {
+    const p = S.pending;
+    if (!p) return null;
+    const L = LOTTOS[p.type];
+    const st = S.stats;
+    if (p.win > 0) addLedger('win', p.win, `${L.name} 当選`);
+    dailyStat(jstDate(p.at)).won += p.win;
+    st.won += p.win;
+    st.plays += 1;
+    st.tickets += p.lines.length;
+    st.ticketsByType[p.type] = (st.ticketsByType[p.type] || 0) + p.lines.length;
+    st.typesPlayed[p.type] = true;
+    st.bestWin = Math.max(st.bestWin, p.win);
+    for (const r of p.results) {
+      if (!r.rank) continue;
+      st.winLines += 1;
+      st.ranks[p.type][r.rank] = (st.ranks[p.type][r.rank] || 0) + 1;
+      if (!st.bestRank || r.rank < st.bestRank) st.bestRank = r.rank;
+      if (r.rank === 1 && st.firstJackpot[p.type] == null) st.firstJackpot[p.type] = st.ticketsByType[p.type];
+    }
+    S.plays.unshift(p);
+    if (S.plays.length > 300) S.plays.length = 300;
+    S.pending = null;
+    checkAchievements();
+    save();
+    return p;
+  }
+
+  function checkAchievements() {
+    for (const a of ACHIEVEMENTS) {
+      if (!S.achievements[a.id] && a.test(S)) {
+        S.achievements[a.id] = Date.now();
+        addLedger('achievement', a.reward, a.name);
+        toast(`実績「${a.name}」達成！ +${fmtYen(a.reward)}`, 'good');
+      }
+    }
+    save();
+  }
+
+  const currentTitle = () => TITLES.find(t => S.stats.bestWin >= t.min).name;
+
+  // =====================================================================
+  // 遊びすぎ防止
+  // =====================================================================
+  let activeSince = 0, lastActivity = 0;
+  function noteActivity(now) {
+    if (!activeSince || now - lastActivity > 15 * MIN) activeSince = now;
+    lastActivity = now;
+  }
+  function checkRest(now) {
+    if (!activeSince || now - lastActivity > 15 * MIN) return;
+    if (now - activeSince < REST_AFTER) return;
+    if (!$('#modal').hidden || view === 'draw') return;
+    activeSince = now;
+    const ds = S.stats.daily[today()] || { spent: 0 };
+    showModal(`
+      <h2>少し休憩しませんか？</h2>
+      <p>30分続けて遊んでいます。</p>
+      <p class="muted">本日の参加 ${playsToday()}回 / 本日の購入額 ${fmtYen(ds.spent)}</p>
+      <div class="modal-actions"><button class="btn primary" data-act="modal-close">続ける</button></div>
+    `);
+  }
+
+  // =====================================================================
+  // 効果音（Web Audio）
+  // =====================================================================
+  const Sound = {
+    ctx: null,
+    ensure() {
+      if (!this.ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) this.ctx = new AC();
+      }
+      if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
+    },
+    on() { return S.settings.sound && this.ctx; },
+    tone(freq, dur, type = 'sine', vol = 0.12, delay = 0) {
+      if (!this.on()) return;
+      const c = this.ctx, t = c.currentTime + delay;
+      const o = c.createOscillator(), g = c.createGain();
+      o.type = type; o.frequency.value = freq;
+      g.gain.setValueAtTime(vol, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      o.connect(g).connect(c.destination);
+      o.start(t); o.stop(t + dur + 0.02);
+    },
+    tick() { this.tone(720, 0.06, 'square', 0.04); },
+    pop() { this.tone(520, 0.08, 'triangle', 0.15); this.tone(1040, 0.1, 'sine', 0.06, 0.03); },
+    rumble(sec) {
+      if (!this.on()) return;
+      const c = this.ctx, len = Math.floor(c.sampleRate * sec);
+      const buf = c.createBuffer(1, len, c.sampleRate), data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+      const src = c.createBufferSource(); src.buffer = buf;
+      const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 380;
+      const g = c.createGain(), t = c.currentTime;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.12, t + 0.3);
+      g.gain.setValueAtTime(0.12, t + sec - 0.4);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + sec);
+      src.connect(f).connect(g).connect(c.destination);
+      src.start(t);
+    },
+    fanfare(big) {
+      const notes = big ? [523, 659, 784, 1047, 784, 1047, 1319] : [659, 784, 1047];
+      notes.forEach((f, i) => this.tone(f, 0.22, 'triangle', 0.13, i * 0.13));
+    },
+  };
+
+  // =====================================================================
+  // トースト・モーダル
+  // =====================================================================
+  function toast(text, kind = '') {
+    const el = document.createElement('div');
+    el.className = `toast ${kind}`;
+    el.textContent = text;
+    $('#toasts').appendChild(el);
+    setTimeout(() => el.remove(), 3800);
+  }
+  function showModal(html) {
+    $('#modal-card').innerHTML = html;
+    $('#modal').hidden = false;
+  }
+  function closeModal() {
+    $('#modal').hidden = true;
+    $('#modal-card').innerHTML = '';
+  }
+
+  // =====================================================================
+  // 画面の切り替え
+  // =====================================================================
+  let view = 'home';
+  let viewParam = null;
+  const sel = { type: 'loto6', lines: [[]], active: 0, showErrors: false };
+
+  function go(v, param = null) {
+    if (view === 'draw' && v !== 'draw' && S.pending) {
+      toast('抽選中です。終わるまでお待ちください（スキップもできます）。', 'warn');
+      return;
+    }
+    view = v;
+    viewParam = param;
+    render();
+    window.scrollTo({ top: 0 });
+  }
+
+  function render() {
+    $$('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.view === view));
+    $('#main').innerHTML = (VIEWS[view] || VIEWS.home)();
+    renderHeader();
+    if (AFTER[view]) AFTER[view]();
+  }
+
+  function renderHeader() {
+    const now = Date.now();
+    $('#money').textContent = fmtYen(S.money);
+    let html = '';
+    if (S.pending) html += `<span class="pill">抽選中</span>`;
+    else if (passActive(now)) html += `<span class="pill pass">パス 残り${fmtDur(S.passUntil - now)}・本日${passUsedToday()}/${PASS_DAILY_LIMIT}回</span>`;
+    else {
+      const cd = cooldownLeft(now);
+      html += cd > 0 ? `<span class="pill">次の参加まで ${fmtDur(cd)}</span>` : `<span class="pill ok">参加できます</span>`;
+    }
+    $('#status').innerHTML = html;
+  }
+
+  // ---------------------------------------------------------------------
+  // ホーム
+  // ---------------------------------------------------------------------
+  function homeView() {
+    const d = S.stats.daily[today()] || { spent: 0, won: 0 };
+    const left = STREAK_DAYS - (S.streak % STREAK_DAYS);
+    const now = Date.now();
+    const cards = TYPE_ORDER.map(id => {
+      const L = LOTTOS[id];
+      return `
+        <div class="card lotto-card" style="--lc:${L.color}">
+          <h3>${L.name}</h3>
+          <dl>
+            <dt>数字</dt><dd>1〜${L.max}から${L.pick}個</dd>
+            <dt>1口</dt><dd>${fmtYen(L.price)}</dd>
+            <dt>1等（目安）</dt><dd>${fmtYen(L.ranks[0].prize)}</dd>
+            <dt>1等の確率</dt><dd>${oneIn(L.ranks[0].prob)}</dd>
+            <dt>1口の期待値</dt><dd>約${fmtYen(L.ev)}（${pct(L.ev / L.price)}）</dd>
+          </dl>
+          <button class="btn primary" data-act="start-play" data-type="${id}">数字を選ぶ</button>
+        </div>`;
+    }).join('');
+    return `
+      <section class="card hero">
+        <span class="title-badge">称号：${currentTitle()}</span>
+        <div class="money-big">${fmtYen(S.money)}</div>
+        <div class="hero-stats">
+          <span>連続ログイン ${S.streak}日（あと${left}日で +${fmtYen(STREAK_BONUS)}）</span>
+          <span>本日の参加 ${playsToday()}回</span>
+          <span>本日の購入額 ${fmtYen(d.spent)}</span>
+          <span>本日の当選額 ${fmtYen(d.won)}</span>
+        </div>
+        <div data-live="eligibility">${eligibilityHTML()}</div>
+        ${passActive(now) ? '' : `<p class="muted" style="margin:.8rem 0 0;font-size:.85rem">1週間 買い放題パス（${fmtYen(PASS_PRICE)}）で、待ち時間なし・代金0円に。 <button class="btn small" data-act="nav" data-view="shop">ショップへ</button></p>`}
+      </section>
+      <div class="grid3">${cards}</div>
+    `;
+  }
+
+  // ---------------------------------------------------------------------
+  // 購入（数字選択）
+  // ---------------------------------------------------------------------
+  function setType(t) {
+    if (sel.type !== t) {
+      sel.type = t;
+      sel.lines = [[]];
+      sel.active = 0;
+      sel.showErrors = false;
+    }
+  }
+  function playSummary() {
+    const L = LOTTOS[sel.type];
+    const n = sel.lines.length;
+    const usePass = passActive();
+    const cost = usePass ? 0 : n * L.price;
+    return { L, n, usePass, cost, ev: n * L.ev, complete: sel.lines.every(l => l.length === L.pick) };
+  }
+  function playView() {
+    const L = LOTTOS[sel.type];
+    const cur = sel.lines[sel.active] || [];
+    const s = playSummary();
+    const typeBtns = TYPE_ORDER.map(id => {
+      const T = LOTTOS[id];
+      return `<button class="${id === sel.type ? 'active' : ''}" style="--lc:${T.color}" data-act="play-type" data-type="${id}">${T.name}</button>`;
+    }).join('');
+    const lines = sel.lines.map((nums, i) => {
+      const bad = sel.showErrors && nums.length !== L.pick;
+      return `
+        <div class="line ${i === sel.active ? 'active' : ''} ${bad ? 'incomplete' : ''}" data-act="line-select" data-i="${i}">
+          <span class="label">${LINE_LABELS[i]}</span>
+          <span class="nums">${nums.length ? sortNum(nums).map(n => ballHTML(n, 'xs')).join('') : '<small>未選択</small>'}</span>
+          <span class="count">${nums.length}/${L.pick}</span>
+          <button class="icon" data-act="line-qp" data-i="${i}" title="この口をクイックピック">QP</button>
+          ${sel.lines.length > 1 ? `<button class="icon" data-act="line-del" data-i="${i}" title="この口を削除">✕</button>` : ''}
+        </div>`;
+    }).join('');
+    const full = cur.length >= L.pick;
+    const grid = Array.from({ length: L.max }, (_, i) => i + 1).map(n => {
+      const on = cur.includes(n);
+      return `<button class="${on ? 'on' : ''}" data-act="num" data-n="${n}" ${!on && full ? 'disabled' : ''} aria-pressed="${on}">${n}</button>`;
+    }).join('');
+    const money = S.money;
+    const short = s.cost > money;
+    return `
+      <div class="type-switch">${typeBtns}</div>
+      <h2 style="color:${L.color}">${L.name} <small>1〜${L.max}から${L.pick}個を選ぶ ／ 1口 ${fmtYen(L.price)}</small></h2>
+      <div class="play-layout">
+        <section class="card">
+          <div class="row">
+            <b>${LINE_LABELS[sel.active]}口の数字を選ぶ</b>
+            <span class="muted">（${cur.length}/${L.pick}）</span>
+            <span class="spacer"></span>
+            <button class="btn small" data-act="line-qp" data-i="${sel.active}">この口をクイックピック</button>
+            <button class="btn small" data-act="line-clear">この口をクリア</button>
+          </div>
+          <div class="numgrid">${grid}</div>
+          <h3>申込み（${sel.lines.length}/${MAX_LINES}口）</h3>
+          <div class="lines">${lines}</div>
+          <div class="row" style="margin-top:.6rem">
+            <button class="btn small" data-act="line-add" ${sel.lines.length >= MAX_LINES ? 'disabled' : ''}>＋ 口を追加</button>
+            <button class="btn small" data-act="qp-all">全部クイックピック</button>
+            <button class="btn small" data-act="fill-qp">${MAX_LINES}口すべてクイックピック</button>
+          </div>
+        </section>
+        <aside class="card summary">
+          <dl>
+            <dt>種類</dt><dd>${L.name}</dd>
+            <dt>口数</dt><dd>${s.n}口</dd>
+            <dt>合計</dt><dd class="total">${fmtYen(s.cost)}</dd>
+            ${s.usePass ? `<dt></dt><dd><small>パス利用中のため0円（通常 ${fmtYen(s.n * L.price)}）</small></dd>` : ''}
+            <dt>所持金</dt><dd>${fmtYen(money)}</dd>
+            <dt>購入後</dt><dd class="${short ? 'minus' : ''}">${short ? `あと${fmtYen(s.cost - money)}足りません` : fmtYen(money - s.cost)}</dd>
+            <dt>当選金の期待値</dt><dd>約${fmtYen(s.ev)}</dd>
+          </dl>
+          <div data-live="eligibility" style="margin-bottom:1rem">${eligibilityHTML()}</div>
+          <button class="btn primary big" style="width:100%" data-act="open-confirm">購入内容を確認</button>
+        </aside>
+      </div>
+    `;
+  }
+
+  function openConfirm() {
+    const s = playSummary();
+    const L = s.L;
+    if (!s.complete) {
+      sel.showErrors = true;
+      render();
+      toast(`数字が${L.pick}個そろっていない口があります（赤枠）。`, 'warn');
+      return;
+    }
+    const e = canPlay();
+    if (!e.ok) { toast(e.msg, 'warn'); return; }
+    if (S.money < s.cost) { toast(`所持金が足りません（あと ${fmtYen(s.cost - S.money)}）`, 'warn'); return; }
+    const lines = sel.lines.map((nums, i) =>
+      `<div class="row" style="margin:.25rem 0"><b style="width:1.4rem;color:var(--accent)">${LINE_LABELS[i]}</b><span class="balls">${sortNum(nums).map(n => ballHTML(n, 'xs')).join('')}</span></div>`).join('');
+    showModal(`
+      <h2>購入内容の確認</h2>
+      <p><b style="color:${L.color}">${L.name}</b>　${s.n}口</p>
+      ${lines}
+      <table style="margin-top:.8rem">
+        <tr><th>合計金額</th><td class="r"><b>${fmtYen(s.cost)}</b>${s.usePass ? '（パス利用）' : ''}</td></tr>
+        <tr><th>所持金</th><td class="r">${fmtYen(S.money)} → ${fmtYen(S.money - s.cost)}</td></tr>
+        <tr><th>この買い方の当選金の期待値</th><td class="r">約${fmtYen(s.ev)}（代金の${pct(s.ev / (s.n * L.price))}）</td></tr>
+      </table>
+      <p class="muted" style="font-size:.85rem">購入から${s.usePass && S.settings.fast ? 3 : 10}秒後に抽選が始まります。</p>
+      <div class="modal-actions">
+        <button class="btn" data-act="modal-close">キャンセル</button>
+        <button class="btn primary" data-act="do-buy">購入する</button>
+      </div>
+    `);
+  }
+
+  function doBuy() {
+    const s = playSummary();
+    const e = canPlay();
+    if (!s.complete || !e.ok || S.money < s.cost) { closeModal(); toast(e.ok ? '購入できません。' : e.msg, 'warn'); return; }
+    Sound.ensure();
+    purchase(sel.type, sel.lines.map(l => [...l]));
+    closeModal();
+    view = 'draw';
+    render();
+  }
+
+  // ---------------------------------------------------------------------
+  // 抽選演出
+  // ---------------------------------------------------------------------
+  let drawCtl = null;
+  const CANCEL = Symbol('cancel');
+
+  function drawView() {
+    const p = S.pending;
+    if (!p) return `<div class="card">抽選中の宝くじはありません。 <button class="btn" data-act="nav" data-view="home">ホームへ</button></div>`;
+    const L = LOTTOS[p.type];
+    const slots = [];
+    for (let i = 0; i < L.pick; i++) slots.push(`<span class="slot" id="slot-${i}"></span>`);
+    slots.push('<span class="plus-sign">＋</span>');
+    for (let i = 0; i < L.bonus; i++) slots.push(`<span class="slot bonus" id="slot-${L.pick + i}"></span>`);
+    const mylines = p.lines.map((nums, i) =>
+      `<div class="ml"><span class="label">${LINE_LABELS[i]}</span>${nums.map(n => ballHTML(n, 'sm')).join('')}</div>`).join('');
+    return `
+      <section class="draw-stage">
+        <div class="draw-head">
+          <h2 style="margin:0;color:${L.color}">${L.name} 抽選</h2>
+          <span class="setball">本日のセット球：${p.set}</span>
+          ${p.fast ? '<span class="setball">高速抽選</span>' : ''}
+        </div>
+        <div class="countdown" id="countdown"></div>
+        <div class="phase" id="phase">まもなく抽選が始まります</div>
+        <div class="drum-wrap">
+          <div class="drum skin-${S.skins.drum}" id="drum"></div>
+          <div class="chute"></div>
+        </div>
+        <div class="tray" id="tray">${slots.join('')}</div>
+        <div class="mylines" id="mylines">${mylines}</div>
+        <button class="btn" data-act="skip">スキップして結果を見る</button>
+      </section>
+    `;
+  }
+
+  const sleep = (ms, ctl) => new Promise((res, rej) => {
+    const id = setTimeout(() => (ctl.cancelled ? rej(CANCEL) : res()), ms);
+    ctl.timers.push(id);
+  });
+
+  function startDraw() {
+    if (drawCtl) stopDraw();
+    const p = S.pending;
+    if (!p) return;
+    const ctl = { cancelled: false, timers: [], raf: 0, balls: [], mix: 0, p };
+    drawCtl = ctl;
+    initDrum(ctl, LOTTOS[p.type]);
+    runDraw(ctl).catch(err => { if (err !== CANCEL) console.error(err); });
+  }
+  function stopDraw() {
+    if (!drawCtl) return;
+    drawCtl.cancelled = true;
+    drawCtl.timers.forEach(clearTimeout);
+    cancelAnimationFrame(drawCtl.raf);
+    drawCtl = null;
+  }
+
+  function initDrum(ctl, L) {
+    const drum = $('#drum');
+    const size = drum.clientWidth;
+    const bs = Math.round(Math.max(18, Math.min(26, size / 11.5)));
+    const R = size / 2 - bs / 2 - 2;
+    ctl.size = size; ctl.bs = bs; ctl.R = R;
+    for (let n = 1; n <= L.max; n++) {
+      const el = document.createElement('span');
+      el.className = `ball skin-${S.skins.ball}`;
+      el.style.cssText = `--ball:${bs}px;--bc:${decadeColor(n)}`;
+      el.textContent = n;
+      drum.appendChild(el);
+      const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * R * 0.9;
+      ctl.balls.push({ n, el, x: Math.cos(a) * r, y: Math.abs(Math.sin(a) * r), vx: (Math.random() - 0.5) * 40, vy: 0, active: true });
+    }
+    let last = performance.now();
+    const step = ts => {
+      if (ctl.cancelled) return;
+      const dt = Math.min(0.04, (ts - last) / 1000);
+      last = ts;
+      const mix = ctl.mix;
+      for (const b of ctl.balls) {
+        if (!b.active) continue;
+        b.vy += 900 * dt; // 重力
+        if (mix > 0) {
+          if (b.y > R * 0.35) b.vy -= (1500 + Math.random() * 1800) * mix * dt; // 下からの送風
+          b.vx += (Math.random() - 0.5) * 2600 * mix * dt;
+        }
+        b.vx *= 0.995;
+        b.x += b.vx * dt;
+        b.y += b.vy * dt;
+        const d = Math.hypot(b.x, b.y);
+        if (d > R) {
+          const nx = b.x / d, ny = b.y / d;
+          const dot = b.vx * nx + b.vy * ny;
+          if (dot > 0) { b.vx -= 1.75 * dot * nx; b.vy -= 1.75 * dot * ny; }
+          b.vx *= 0.96;
+          b.x = nx * R; b.y = ny * R;
+        }
+        b.el.style.transform = `translate(${size / 2 + b.x - bs / 2}px, ${size / 2 + b.y - bs / 2}px)`;
+      }
+      ctl.raf = requestAnimationFrame(step);
+    };
+    ctl.raf = requestAnimationFrame(step);
+  }
+
+  function ejectBall(ctl, n, slotIndex, isBonus, animate) {
+    const b = ctl.balls.find(x => x.n === n);
+    if (b) {
+      b.active = false;
+      if (animate) {
+        b.el.style.transition = 'transform .45s ease-in, opacity .45s ease-in';
+        b.el.style.transform = `translate(${ctl.size / 2 - ctl.bs / 2}px, ${ctl.size - ctl.bs}px)`;
+        b.el.style.opacity = '0';
+        setTimeout(() => b.el.remove(), 500);
+      } else {
+        b.el.remove();
+      }
+    }
+    const p = ctl.p;
+    const mine = p.lines.some(l => l.includes(n));
+    const slot = $(`#slot-${slotIndex}`);
+    if (slot) slot.innerHTML = ballHTML(n, `roll-in ${mine ? (isBonus ? 'bhit' : 'hit') : ''}`);
+    $$(`#mylines .ball[data-n="${n}"]`).forEach(el => el.classList.add(isBonus ? 'bhit' : 'hit'));
+    Sound.pop();
+  }
+
+  async function runDraw(ctl) {
+    const p = ctl.p;
+    const L = LOTTOS[p.type];
+    const fast = p.fast && !p.bigWin;
+    const cd = $('#countdown'), phase = $('#phase');
+
+    // 購入から10秒（高速時3秒）のカウントダウン
+    let lastSec = -1;
+    while (Date.now() < p.drawAt) {
+      const sec = Math.ceil((p.drawAt - Date.now()) / 1000);
+      if (sec !== lastSec) { cd.textContent = sec; lastSec = sec; Sound.tick(); }
+      await sleep(100, ctl);
+    }
+    cd.textContent = '';
+
+    // かき混ぜ
+    phase.textContent = '玉をかき混ぜています…';
+    ctl.mix = 1;
+    Sound.rumble(fast ? 1 : 3.2);
+    await sleep(fast ? 700 : 3000, ctl);
+
+    // 本数字・ボーナス数字の排出
+    for (let i = 0; i < p.order.length; i++) {
+      const isBonus = i >= L.pick;
+      phase.textContent = isBonus ? `ボーナス数字 ${i - L.pick + 1}個目` : `本数字 ${i + 1}個目`;
+      await sleep(fast ? 180 : (i === 0 ? 600 : 1500), ctl);
+      ejectBall(ctl, p.order[i], i, isBonus, !fast);
+    }
+    ctl.mix = 0.15;
+    await sleep(fast ? 300 : 900, ctl);
+
+    // 本数字を小さい順に並べ替え
+    phase.textContent = '本数字を小さい順に並べ替え';
+    sortNum(p.main).forEach((n, i) => {
+      const mine = p.lines.some(l => l.includes(n));
+      $(`#slot-${i}`).innerHTML = ballHTML(n, `resort ${mine ? 'hit' : ''}`);
+    });
+    await sleep(fast ? 500 : 1400, ctl);
+    finishDraw();
+  }
+
+  function finishDraw() {
+    stopDraw();
+    const p = settle();
+    if (!p) { view = 'home'; render(); return; }
+    view = 'result';
+    viewParam = p.id;
+    render();
+    window.scrollTo({ top: 0 });
+    if (p.win > 0) {
+      Sound.fanfare(p.best <= 3);
+      if (S.skins.fx !== 'fx-none') playFx(S.skins.fx, p.best);
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // 結果
+  // ---------------------------------------------------------------------
+  function resultView() {
+    const p = S.plays.find(x => x.id === viewParam) || S.plays[0];
+    if (!p) return `<div class="card">結果はまだありません。</div>`;
+    const L = LOTTOS[p.type];
+    const net = p.win - p.cost;
+    const rows = p.lines.map((nums, i) => {
+      const r = p.results[i];
+      const balls = nums.map(n => ballHTML(n, `sm ${p.main.includes(n) ? 'hit' : p.bonus.includes(n) ? 'bhit' : 'miss'}`)).join('');
+      return `<tr>
+        <td><b style="color:var(--accent)">${LINE_LABELS[i]}</b></td>
+        <td><span class="balls">${balls}</span></td>
+        <td class="r">${r.m}個${L.bonus ? `＋B${r.b}` : ''}</td>
+        <td>${r.rank ? `<span class="rank-tag r${r.rank}">${r.rank}等</span>` : '<span class="muted">はずれ</span>'}</td>
+        <td class="r">${r.prize ? fmtYen(r.prize) : '—'}</td>
+      </tr>`;
+    }).join('');
+    const isLatest = S.plays[0] && S.plays[0].id === p.id;
+    return `
+      <section class="card result-head">
+        <p class="muted" style="margin:0">${fmtDateTime(p.at)} ／ ${L.name} ／ セット球 ${p.set}</p>
+        <div class="big ${p.win > 0 ? 'plus' : ''}">${p.win > 0 ? `${p.best}等 当選！ ${fmtYen(p.win)}` : '残念、はずれ'}</div>
+        <h3>当せん番号</h3>
+        <div class="balls" style="justify-content:center">
+          ${sortNum(p.main).map(n => ballHTML(n)).join('')}
+          <span class="sep">＋</span>
+          ${p.bonus.map(n => ballHTML(n, 'bhit')).join('')}
+        </div>
+        <p class="muted" style="font-size:.8rem;margin:.4rem 0 0">出た順：${p.order.join(' → ')}（右の点線がボーナス数字）</p>
+      </section>
+      <section class="card">
+        <h3 style="margin-top:0">あなたの数字</h3>
+        <div class="table-wrap"><table>
+          <tr><th></th><th>数字</th><th class="r">一致</th><th>等級</th><th class="r">当選金</th></tr>
+          ${rows}
+        </table></div>
+        <p class="muted" style="font-size:.8rem">実線の枠＝本数字と一致、点線の枠＝ボーナス数字と一致</p>
+      </section>
+      <section class="card">
+        <div class="tiles">
+          <div class="tile"><div class="k">代金</div><div class="v">${fmtYen(p.cost)}${p.usePass ? '<small>（パス）</small>' : ''}</div></div>
+          <div class="tile"><div class="k">当選金</div><div class="v">${fmtYen(p.win)}</div></div>
+          <div class="tile"><div class="k">今回の収支</div><div class="v ${signClass(net)}">${fmtSigned(net)}</div></div>
+          <div class="tile"><div class="k">現在の所持金</div><div class="v">${fmtYen(S.money)}</div></div>
+        </div>
+        <p class="notice" style="margin-top:1rem">本物で同じように買っていたら：代金 <b>${fmtYen(p.realCost)}</b>、当選金 <b>約${fmtYen(p.win)}</b>（目安額で換算）</p>
+      </section>
+      <div class="row" style="justify-content:center">
+        ${isLatest ? `<button class="btn primary" data-act="again-same" data-id="${p.id}">同じ数字でもう一度</button>` : ''}
+        <button class="btn" data-act="start-play" data-type="${p.type}">数字を選び直す</button>
+        <button class="btn" data-act="nav" data-view="home">ホームへ</button>
+      </div>
+      <div data-live="eligibility" style="max-width:520px;margin:1rem auto 0">${eligibilityHTML()}</div>
+    `;
+  }
+
+  // ---------------------------------------------------------------------
+  // ショップ
+  // ---------------------------------------------------------------------
+  function shopView() {
+    const now = Date.now();
+    const active = passActive(now);
+    const groups = Object.entries(SKIN_SLOTS).map(([slot, label]) => {
+      const items = SKINS.filter(k => k.slot === slot).map(k => {
+        const owned = S.skins.owned.includes(k.id);
+        const equipped = S.skins[slot] === k.id;
+        let preview = '';
+        if (slot === 'ball') preview = `<span class="ball skin-${k.id}" style="--bc:#5aa9f0">7</span><span class="ball skin-${k.id}" style="--bc:#f06a6a">23</span>`;
+        if (slot === 'drum') preview = `<div class="drum mini-drum skin-${k.id}"></div>`;
+        if (slot === 'fx') preview = `<span style="font-size:1.6rem">${k.id === 'fx-confetti' ? '🎊' : k.id === 'fx-fireworks' ? '🎆' : '—'}</span>`;
+        const btn = equipped ? '<button class="btn small" disabled>使用中</button>'
+          : owned ? `<button class="btn small" data-act="skin-equip" data-id="${k.id}">使う</button>`
+          : `<button class="btn small primary" data-act="skin-buy" data-id="${k.id}" ${S.money < k.price ? 'disabled' : ''}>${fmtYen(k.price)}で買う</button>`;
+        return `<div class="skin ${equipped ? 'equipped' : ''}"><div class="preview row">${preview}</div><b>${k.name}</b>${btn}</div>`;
+      }).join('');
+      return `<h3>${label}</h3><div class="skin-grid">${items}</div>`;
+    }).join('');
+    return `
+      <h2>ショップ</h2>
+      <section class="card pass-card">
+        <div class="row"><h3 style="margin:0">1週間 買い放題パス</h3><span class="spacer"></span><span class="price">${fmtYen(PASS_PRICE)}</span></div>
+        <ul>
+          <li>購入時刻から${PASS_DAYS}日間、ロト7・ロト6・ミニロトすべての代金が <b>0円</b></li>
+          <li>1時間の待ち時間なし（1日${PASS_DAILY_LIMIT}回まで、0:00にリセット）</li>
+          <li>高速抽選が使える（大きな当たりのときだけ通常の演出）</li>
+          <li>有効期間中に買い足すと、残り期間に${PASS_DAYS}日を足します</li>
+        </ul>
+        ${active ? `<p class="notice pass">有効期限：${fmtDateTime(S.passUntil)}（残り${fmtDur(S.passUntil - now)}）・本日 ${passUsedToday()}/${PASS_DAILY_LIMIT}回</p>` : ''}
+        <button class="btn primary" data-act="buy-pass" ${S.money < PASS_PRICE ? 'disabled' : ''}>${active ? '期間を延長する' : '購入する'}</button>
+        ${S.money < PASS_PRICE ? `<small class="muted">　あと${fmtYen(PASS_PRICE - S.money)}</small>` : ''}
+      </section>
+      <section class="card">
+        <h3 style="margin-top:0">スキン（見た目の変更）</h3>
+        <p class="muted" style="margin:0">抽選の結果には一切影響しません。</p>
+        ${groups}
+      </section>
+    `;
+  }
+
+  function confirmPass() {
+    if (S.money < PASS_PRICE) { toast(`所持金が足りません（あと ${fmtYen(PASS_PRICE - S.money)}）`, 'warn'); return; }
+    const now = Date.now();
+    const until = Math.max(now, S.passUntil) + PASS_DAYS * DAY;
+    showModal(`
+      <h2>買い放題パスを購入</h2>
+      <table>
+        <tr><th>価格</th><td class="r">${fmtYen(PASS_PRICE)}</td></tr>
+        <tr><th>所持金</th><td class="r">${fmtYen(S.money)} → ${fmtYen(S.money - PASS_PRICE)}</td></tr>
+        <tr><th>有効期限</th><td class="r">${fmtDateTime(until)} まで</td></tr>
+      </table>
+      <div class="modal-actions">
+        <button class="btn" data-act="modal-close">キャンセル</button>
+        <button class="btn primary" data-act="do-buy-pass">購入する</button>
+      </div>
+    `);
+  }
+  function doBuyPass() {
+    closeModal();
+    if (S.money < PASS_PRICE) return;
+    const now = Date.now();
+    S.passUntil = Math.max(now, S.passUntil) + PASS_DAYS * DAY;
+    addLedger('pass', -PASS_PRICE, `1週間 買い放題パス（${fmtDateTime(S.passUntil)}まで）`);
+    save();
+    toast('買い放題パスを購入しました。', 'good');
+    render();
+  }
+  function confirmSkin(id) {
+    const k = SKINS.find(x => x.id === id);
+    if (!k || S.money < k.price) return;
+    showModal(`
+      <h2>スキンを購入</h2>
+      <p>${SKIN_SLOTS[k.slot]}「${k.name}」</p>
+      <table>
+        <tr><th>価格</th><td class="r">${fmtYen(k.price)}</td></tr>
+        <tr><th>所持金</th><td class="r">${fmtYen(S.money)} → ${fmtYen(S.money - k.price)}</td></tr>
+      </table>
+      <div class="modal-actions">
+        <button class="btn" data-act="modal-close">キャンセル</button>
+        <button class="btn primary" data-act="do-buy-skin" data-id="${k.id}">購入して使う</button>
+      </div>
+    `);
+  }
+  function doBuySkin(id) {
+    closeModal();
+    const k = SKINS.find(x => x.id === id);
+    if (!k || S.money < k.price || S.skins.owned.includes(id)) return;
+    addLedger('skin', -k.price, `${SKIN_SLOTS[k.slot]}「${k.name}」`);
+    S.skins.owned.push(id);
+    S.skins[k.slot] = id;
+    save();
+    toast(`「${k.name}」を購入しました。`, 'good');
+    if (k.slot === 'fx') playFx(id, 1);
+    render();
+  }
+
+  // ---------------------------------------------------------------------
+  // 記録
+  // ---------------------------------------------------------------------
+  let chartPts = [];
+  function chartHTML() {
+    const days = Object.keys(S.stats.daily).sort();
+    if (!days.length) return '<p class="muted">まだ記録がありません。</p>';
+    let cum = 0;
+    chartPts = days.map(d => {
+      const x = S.stats.daily[d];
+      cum += x.won - x.spent;
+      return { d, spent: x.spent, won: x.won, cum };
+    });
+    const W = 640, H = 240, pl = 58, pr = 16, pt = 14, pb = 28;
+    let min = Math.min(0, ...chartPts.map(p => p.cum)), max = Math.max(0, ...chartPts.map(p => p.cum));
+    if (min === max) { min -= 1000; max += 1000; }
+    const span = max - min;
+    const mag = Math.pow(10, Math.floor(Math.log10(span / 4)));
+    const step = [1, 2, 5, 10].map(m => m * mag).find(s => span / s <= 5);
+    min = Math.floor(min / step) * step;
+    max = Math.ceil(max / step) * step;
+    const n = chartPts.length;
+    const xOf = i => (n === 1 ? pl + (W - pl - pr) / 2 : pl + i * (W - pl - pr) / (n - 1));
+    const yOf = v => pt + (max - v) * (H - pt - pb) / (max - min);
+    chartPts.forEach((p, i) => { p.x = xOf(i); p.y = yOf(p.cum); });
+    const ticks = [];
+    for (let v = min; v <= max + 1e-6; v += step) ticks.push(v);
+    const grid = ticks.map(v => `<line x1="${pl}" x2="${W - pr}" y1="${yOf(v)}" y2="${yOf(v)}"></line>`).join('');
+    const ylab = ticks.map(v => `<text x="${pl - 8}" y="${yOf(v) + 4}" text-anchor="end">${fmtShort(v)}</text>`).join('');
+    const md = d => d.slice(5).replace('-', '/');
+    const xlab = `<text x="${xOf(0)}" y="${H - 8}" text-anchor="${n === 1 ? 'middle' : 'start'}">${md(days[0])}</text>` +
+      (n > 1 ? `<text x="${xOf(n - 1)}" y="${H - 8}" text-anchor="end">${md(days[n - 1])}</text>` : '');
+    const path = chartPts.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+    const dots = n <= 31 ? chartPts.map(p => `<circle class="dot" cx="${p.x}" cy="${p.y}" r="4"></circle>`).join('') : '';
+    const rows = [...chartPts].reverse().map(p =>
+      `<tr><td>${p.d}</td><td class="r">${fmtYen(p.spent)}</td><td class="r">${fmtYen(p.won)}</td><td class="r ${signClass(p.cum)}">${fmtSigned(p.cum)}</td></tr>`).join('');
+    return `
+      <div class="chart" id="chart">
+        <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="累計収支の推移">
+          <g class="grid">${grid}</g>
+          <line class="zero" x1="${pl}" x2="${W - pr}" y1="${yOf(0)}" y2="${yOf(0)}"></line>
+          <g class="axis">${ylab}${xlab}</g>
+          <path class="series" d="${path}"></path>
+          ${dots}
+          <line class="cross" id="cross" y1="${pt}" y2="${H - pb}" x1="-10" x2="-10"></line>
+          <circle class="dot" id="hoverdot" r="5" cx="-10" cy="-10"></circle>
+          <rect id="hit" x="${pl}" y="0" width="${W - pl - pr}" height="${H}" fill="transparent"></rect>
+        </svg>
+        <div class="tip" id="tip" hidden></div>
+      </div>
+      <details><summary>日別の表を見る</summary>
+        <div class="table-wrap"><table>
+          <tr><th>日付</th><th class="r">購入額</th><th class="r">当選額</th><th class="r">累計収支</th></tr>${rows}
+        </table></div>
+      </details>`;
+  }
+  function bindChart() {
+    const box = $('#chart');
+    if (!box) return;
+    const svg = $('svg', box), hit = $('#hit', box), tip = $('#tip', box);
+    const cross = $('#cross', box), dot = $('#hoverdot', box);
+    const W = svg.viewBox.baseVal.width;
+    const show = clientX => {
+      const r = svg.getBoundingClientRect();
+      const x = (clientX - r.left) * W / r.width;
+      let best = chartPts[0];
+      for (const p of chartPts) if (Math.abs(p.x - x) < Math.abs(best.x - x)) best = p;
+      cross.setAttribute('x1', best.x); cross.setAttribute('x2', best.x);
+      dot.setAttribute('cx', best.x); dot.setAttribute('cy', best.y);
+      tip.hidden = false;
+      tip.innerHTML = `<b>${best.d}</b><br>購入額 ${fmtYen(best.spent)}<br>当選額 ${fmtYen(best.won)}<br>累計収支 ${fmtSigned(best.cum)}`;
+      tip.style.left = `${best.x * r.width / W}px`;
+      tip.style.top = `${best.y * r.width / W}px`;
+    };
+    const hide = () => { tip.hidden = true; cross.setAttribute('x1', -10); cross.setAttribute('x2', -10); dot.setAttribute('cx', -10); };
+    hit.addEventListener('mousemove', e => show(e.clientX));
+    hit.addEventListener('touchstart', e => show(e.touches[0].clientX), { passive: true });
+    hit.addEventListener('touchmove', e => show(e.touches[0].clientX), { passive: true });
+    hit.addEventListener('mouseleave', hide);
+  }
+
+  function recordsView() {
+    const st = S.stats;
+    const net = st.won - st.spent;
+    const perType = TYPE_ORDER.map(id => {
+      const L = LOTTOS[id];
+      const t = st.ticketsByType[id] || 0;
+      const rows = L.ranks.map(r => `
+        <tr><td><span class="rank-tag r${r.rank}">${r.rank}等</span></td>
+        <td class="r">${st.ranks[id][r.rank] || 0}回</td>
+        <td class="r">${(t * r.prob).toFixed(t * r.prob < 10 ? 2 : 0)}回</td></tr>`).join('');
+      const years = 1 / (L.ranks[0].prob * PASS_DAILY_LIMIT * MAX_LINES * 365);
+      return `
+        <div class="card">
+          <h3 style="margin-top:0;color:${L.color}">${L.name} <small>${t.toLocaleString('ja-JP')}口購入</small></h3>
+          <table><tr><th>等級</th><th class="r">あなたの当選回数</th><th class="r">理論上の回数</th></tr>${rows}</table>
+          <p class="muted" style="font-size:.85rem">1等は、毎日${PASS_DAILY_LIMIT}回×${MAX_LINES}口買い続けても平均 <b>約${years.toFixed(years < 10 ? 1 : 0)}年に1回</b>。
+          ${st.firstJackpot[id] != null ? `<br>あなたは ${st.firstJackpot[id].toLocaleString('ja-JP')}口目で1等に当選しました！` : ''}</p>
+        </div>`;
+    }).join('');
+    return `
+      <h2>記録</h2>
+      <section class="card">
+        <div class="tiles">
+          <div class="tile"><div class="k">称号</div><div class="v">${currentTitle()}</div></div>
+          <div class="tile"><div class="k">累計購入額（実際に払った額）</div><div class="v">${fmtYen(st.spent)}</div></div>
+          <div class="tile"><div class="k">累計当選額</div><div class="v">${fmtYen(st.won)}</div></div>
+          <div class="tile"><div class="k">宝くじの収支</div><div class="v ${signClass(net)}">${fmtSigned(net)}</div></div>
+          <div class="tile"><div class="k">参加回数 / 購入口数</div><div class="v">${st.plays}回 / ${st.tickets}口</div></div>
+          <div class="tile"><div class="k">最高当選額（1回）</div><div class="v">${fmtYen(st.bestWin)}</div></div>
+        </div>
+        <p class="notice" style="margin-top:1rem">本物なら：<b>${fmtYen(st.realCost)}</b> 使って、<b>約${fmtYen(st.won)}</b> 戻った計算（戻り率 ${st.realCost ? pct(st.won / st.realCost) : '—'}）</p>
+      </section>
+      <section class="card">
+        <h3 style="margin-top:0">累計収支の推移（宝くじのみ）</h3>
+        ${chartHTML()}
+      </section>
+      ${perType}
+    `;
+  }
+
+  // ---------------------------------------------------------------------
+  // 履歴
+  // ---------------------------------------------------------------------
+  function historyView() {
+    const plays = S.plays.slice(0, 100).map(p => {
+      const L = LOTTOS[p.type];
+      const net = p.win - p.cost;
+      return `<tr>
+        <td>${fmtDateTime(p.at)}</td>
+        <td style="color:${L.color}">${L.name}</td>
+        <td class="r">${p.lines.length}口</td>
+        <td>${p.best ? `<span class="rank-tag r${p.best}">${p.best}等</span>` : '<span class="muted">はずれ</span>'}</td>
+        <td class="r ${signClass(net)}">${fmtSigned(net)}</td>
+        <td><button class="btn small" data-act="show-play" data-id="${p.id}">詳細</button></td>
+      </tr>`;
+    }).join('');
+    const ledger = S.ledger.slice(0, 100).map(e => `<tr>
+        <td>${fmtDateTime(e.t)}</td>
+        <td>${LEDGER_KINDS[e.kind] || e.kind}<br><small>${e.note || ''}</small></td>
+        <td class="r ${signClass(e.amount)}">${fmtSigned(e.amount)}</td>
+        <td class="r">${fmtYen(e.balance)}</td>
+      </tr>`).join('');
+    return `
+      <h2>履歴</h2>
+      <section class="card">
+        <h3 style="margin-top:0">参加履歴 <small>（新しい順・最大100件）</small></h3>
+        ${plays ? `<div class="table-wrap"><table><tr><th>日時</th><th>種類</th><th class="r">口数</th><th>最高等級</th><th class="r">収支</th><th></th></tr>${plays}</table></div>` : '<p class="muted">まだありません。</p>'}
+      </section>
+      <section class="card">
+        <h3 style="margin-top:0">入出金履歴 <small>（新しい順・最大100件）</small></h3>
+        ${ledger ? `<div class="table-wrap"><table><tr><th>日時</th><th>内容</th><th class="r">金額</th><th class="r">残高</th></tr>${ledger}</table></div>` : '<p class="muted">まだありません。</p>'}
+      </section>
+    `;
+  }
+
+  // ---------------------------------------------------------------------
+  // 実績
+  // ---------------------------------------------------------------------
+  function achievementsView() {
+    const list = ACHIEVEMENTS.map(a => {
+      const done = S.achievements[a.id];
+      return `<div class="ach ${done ? 'done' : ''}">
+        <span class="mark">${done ? '✓' : ''}</span>
+        <div class="body"><b>${a.name}</b><br><small>${a.desc}${done ? `（${fmtDateTime(done)} 達成）` : ''}</small></div>
+        <span class="reward">+${fmtYen(a.reward)}</span>
+      </div>`;
+    }).join('');
+    const titles = [...TITLES].reverse().map(t =>
+      `<tr><td>${t.name}${t.name === currentTitle() ? ' <span class="rank-tag r1">現在</span>' : ''}</td><td class="r">${t.min ? `1回の当選額 ${fmtYen(t.min)} 以上` : '最初の称号'}</td></tr>`).join('');
+    return `
+      <h2>実績</h2>
+      <section class="card">${list}</section>
+      <section class="card">
+        <h3 style="margin-top:0">称号</h3>
+        <table>${titles}</table>
+        <p class="muted" style="font-size:.85rem">連続ログイン：${S.streak}日 ／ 累計ログイン：${S.loginDays}日</p>
+      </section>
+    `;
+  }
+
+  // ---------------------------------------------------------------------
+  // 遊び方
+  // ---------------------------------------------------------------------
+  function helpView() {
+    const types = TYPE_ORDER.map(id => {
+      const L = LOTTOS[id];
+      const rows = L.ranks.map(r => `<tr>
+        <td><span class="rank-tag r${r.rank}">${r.rank}等</span></td><td>${r.cond}</td>
+        <td class="r">${fmtYen(r.prize)}</td><td class="r">${oneIn(r.prob)}</td></tr>`).join('');
+      return `
+        <section class="card">
+          <h3 style="margin-top:0;color:${L.color}">${L.name}</h3>
+          <p>1〜${L.max}の中から<b>${L.pick}個</b>の数字を選びます。1口 <b>${fmtYen(L.price)}</b>。
+          抽選では本数字${L.pick}個とボーナス数字${L.bonus}個が出ます（本物の抽選日：${L.schedule}）。</p>
+          <div class="table-wrap"><table>
+            <tr><th>等級</th><th>条件</th><th class="r">賞金（固定）</th><th class="r">1口の確率</th></tr>${rows}
+          </table></div>
+          <p class="muted" style="font-size:.85rem">1口あたりの当選金の期待値：約${fmtYen(L.ev)}（価格の${pct(L.ev / L.price)}）</p>
+        </section>`;
+    }).join('');
+    return `
+      <h2>遊び方</h2>
+      <section class="card">
+        <ol>
+          <li>毎日はじめてアプリを開くと、ログインボーナス <b>${fmtYen(LOGIN_BONUS)}</b> がもらえます。${STREAK_DAYS}日連続ごとに <b>${fmtYen(STREAK_BONUS)}</b> の追加ボーナス。</li>
+          <li>ロトの種類を選び、1〜${MAX_LINES}口の数字を選んで購入します（クイックピックで自動選択もできます）。</li>
+          <li>購入から10秒後に抽選が始まり、ドラムから玉が1個ずつ出てきます。</li>
+          <li>当たった口の当選金が所持金に加算されます。</li>
+          <li>1回参加すると、次の参加まで<b>1時間</b>待ちます（3種類共通）。</li>
+          <li>1週間 買い放題パス（${fmtYen(PASS_PRICE)}）があれば、代金0円・待ち時間なしで1日${PASS_DAILY_LIMIT}回まで参加できます。</li>
+        </ol>
+        <p class="notice warn">どのロトも、1口あたりの当選金の期待値は価格の半分以下です。たくさん買うほど、お金は減っていくのがふつうです。</p>
+      </section>
+      ${types}
+      <section class="card">
+        <h3 style="margin-top:0">本物との違い</h3>
+        <ul>
+          <li>本物は決まった曜日に抽選し、結果が出るまで数日かかります。このアプリは購入ごとに10秒後に抽選します。</li>
+          <li>本物の賞金は売上によって毎回変わります。このアプリは目安額で固定しています。キャリーオーバーはありません。</li>
+          <li>本物の抽選と同じく、玉の山から戻さずに1個ずつ取り出す方法で番号を決めています（暗号論的乱数を使用）。</li>
+        </ul>
+        <p class="muted" style="font-size:.85rem">本アプリは練習・娯楽用であり、実際の宝くじの購入・換金はできません。アプリ内のお金はすべて仮想のもので、現金や景品と交換できません。「ロト7」「ロト6」「ミニロト」は宝くじの名称で、本アプリは公式とは関係ありません。</p>
+      </section>
+    `;
+  }
+
+  // ---------------------------------------------------------------------
+  // 設定
+  // ---------------------------------------------------------------------
+  function settingsView() {
+    const st = S.settings;
+    return `
+      <h2>設定</h2>
+      <section class="card">
+        <div class="setting"><div><b>効果音</b><br><small>抽選音・当選音を鳴らす</small></div>
+          <label class="switch"><input type="checkbox" data-setting="sound" ${st.sound ? 'checked' : ''}><span></span></label></div>
+        <div class="setting"><div><b>高速抽選（パス利用中のみ）</b><br><small>カウントダウン3秒・簡易演出。${'4等以上'}（ミニロトは3等以上）の当たりは通常の演出</small></div>
+          <label class="switch"><input type="checkbox" data-setting="fast" ${st.fast ? 'checked' : ''}><span></span></label></div>
+        <div class="setting"><div><b>1日の参加回数の上限</b><br><small>0 にすると上限なし。遊びすぎ防止に。</small></div>
+          <input type="number" min="0" max="100" step="1" value="${st.dailyLimit}" data-setting="dailyLimit"></div>
+      </section>
+      <section class="card">
+        <h3 style="margin-top:0">データ</h3>
+        <p class="muted" style="font-size:.85rem">データはこのブラウザの中だけに保存されています。</p>
+        <button class="btn danger" data-act="reset">すべてのデータを消去</button>
+      </section>
+    `;
+  }
+  function confirmReset() {
+    showModal(`
+      <h2>すべてのデータを消去</h2>
+      <p>所持金・履歴・実績・パス・スキンなど、<b>すべてのデータが消えます。元に戻せません。</b></p>
+      <div class="modal-actions">
+        <button class="btn" data-act="modal-close">キャンセル</button>
+        <button class="btn danger" data-act="do-reset">消去する</button>
+      </div>
+    `);
+  }
+
+  const VIEWS = {
+    home: homeView, play: playView, draw: drawView, result: resultView, shop: shopView,
+    records: recordsView, history: historyView, achievements: achievementsView, help: helpView, settings: settingsView,
+  };
+  const AFTER = { draw: startDraw, records: bindChart };
+
+  // =====================================================================
+  // 当選演出（紙吹雪・花火）
+  // =====================================================================
+  function playFx(kind, rank) {
+    const c = $('#fx');
+    const dpr = window.devicePixelRatio || 1;
+    const W = innerWidth, H = innerHeight;
+    c.width = W * dpr; c.height = H * dpr;
+    const ctx = c.getContext('2d');
+    ctx.scale(dpr, dpr);
+    const colors = ['#f2b631', '#338ced', '#e76624', '#0aac23', '#ee7fac', '#9887ef', '#ffffff'];
+    const parts = [];
+    const dur = rank <= 3 ? 5000 : 3000;
+    const start = performance.now();
+    let nextBurst = 0;
+    const burst = () => {
+      const x = W * (0.2 + Math.random() * 0.6), y = H * (0.15 + Math.random() * 0.35);
+      const col = colors[randInt(colors.length)];
+      for (let i = 0; i < 70; i++) {
+        const a = Math.random() * Math.PI * 2, sp = 80 + Math.random() * 220;
+        parts.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 1.4, age: 0, col, size: 2.5, type: 'spark' });
+      }
+    };
+    if (kind === 'fx-confetti') {
+      for (let i = 0; i < 180; i++) {
+        parts.push({ x: Math.random() * W, y: -20 - Math.random() * H * 0.6, vx: (Math.random() - 0.5) * 60, vy: 80 + Math.random() * 160,
+          rot: Math.random() * 6, vr: (Math.random() - 0.5) * 10, life: 99, age: 0, col: colors[randInt(colors.length)], size: 6 + Math.random() * 6, type: 'paper' });
+      }
+    }
+    let last = start;
+    const frame = ts => {
+      const t = ts - start, dt = Math.min(0.05, (ts - last) / 1000);
+      last = ts;
+      ctx.clearRect(0, 0, W, H);
+      if (kind === 'fx-fireworks' && t < dur - 1200 && t >= nextBurst) { burst(); nextBurst = t + 450; }
+      for (const p of parts) {
+        p.age += dt;
+        if (p.type === 'spark') { p.vy += 120 * dt; p.vx *= 0.985; p.vy *= 0.985; }
+        p.x += p.vx * dt; p.y += p.vy * dt;
+        const alpha = p.type === 'spark' ? Math.max(0, 1 - p.age / p.life) : Math.min(1, (dur - t) / 800);
+        ctx.globalAlpha = Math.max(0, alpha);
+        ctx.fillStyle = p.col;
+        if (p.type === 'paper') {
+          p.rot += p.vr * dt;
+          ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
+          ctx.fillRect(-p.size / 2, -p.size / 4, p.size, p.size / 2);
+          ctx.restore();
+        } else {
+          ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+      ctx.globalAlpha = 1;
+      if (t < dur) requestAnimationFrame(frame);
+      else ctx.clearRect(0, 0, W, H);
+    };
+    requestAnimationFrame(frame);
+  }
+
+  // =====================================================================
+  // 操作の受け付け
+  // =====================================================================
+  document.addEventListener('click', e => {
+    const t = e.target.closest('[data-act]');
+    if (!t) {
+      if (e.target.id === 'modal') closeModal();
+      return;
+    }
+    const act = t.dataset.act;
+    const L = LOTTOS[sel.type];
+    switch (act) {
+      case 'nav':
+        closeModal();
+        go(t.dataset.view);
+        break;
+      case 'modal-close':
+        closeModal();
+        break;
+      case 'start-play':
+        setType(t.dataset.type);
+        go('play');
+        break;
+      case 'play-type':
+        setType(t.dataset.type);
+        render();
+        break;
+      case 'num': {
+        const n = +t.dataset.n;
+        const cur = sel.lines[sel.active];
+        const i = cur.indexOf(n);
+        if (i >= 0) cur.splice(i, 1);
+        else if (cur.length < L.pick) cur.push(n);
+        // 1口分そろったら、次の未完成の口へ自動で移る
+        if (cur.length === L.pick) {
+          const next = sel.lines.findIndex(l => l.length < L.pick);
+          if (next >= 0) sel.active = next;
+        }
+        render();
+        break;
+      }
+      case 'line-select':
+        sel.active = +t.dataset.i;
+        render();
+        break;
+      case 'line-qp':
+        e.stopPropagation();
+        sel.lines[+t.dataset.i] = quickPick(L);
+        render();
+        break;
+      case 'line-del': {
+        e.stopPropagation();
+        const i = +t.dataset.i;
+        sel.lines.splice(i, 1);
+        if (sel.active >= sel.lines.length) sel.active = sel.lines.length - 1;
+        render();
+        break;
+      }
+      case 'line-add':
+        if (sel.lines.length < MAX_LINES) { sel.lines.push([]); sel.active = sel.lines.length - 1; }
+        render();
+        break;
+      case 'line-clear':
+        sel.lines[sel.active] = [];
+        render();
+        break;
+      case 'qp-all':
+        sel.lines = sel.lines.map(() => quickPick(L));
+        render();
+        break;
+      case 'fill-qp':
+        sel.lines = Array.from({ length: MAX_LINES }, () => quickPick(L));
+        sel.active = 0;
+        render();
+        break;
+      case 'open-confirm':
+        openConfirm();
+        break;
+      case 'do-buy':
+        doBuy();
+        break;
+      case 'skip':
+        Sound.ensure();
+        finishDraw();
+        break;
+      case 'again-same': {
+        const p = S.plays.find(x => x.id === t.dataset.id);
+        if (!p) break;
+        sel.type = p.type;
+        sel.lines = p.lines.map(l => [...l]);
+        sel.active = 0;
+        sel.showErrors = false;
+        view = 'play';
+        render();
+        openConfirm();
+        break;
+      }
+      case 'show-play':
+        go('result', t.dataset.id);
+        break;
+      case 'buy-pass':
+        confirmPass();
+        break;
+      case 'do-buy-pass':
+        doBuyPass();
+        break;
+      case 'skin-buy':
+        confirmSkin(t.dataset.id);
+        break;
+      case 'do-buy-skin':
+        doBuySkin(t.dataset.id);
+        break;
+      case 'skin-equip': {
+        const k = SKINS.find(x => x.id === t.dataset.id);
+        if (k && S.skins.owned.includes(k.id)) { S.skins[k.slot] = k.id; save(); render(); }
+        break;
+      }
+      case 'reset':
+        confirmReset();
+        break;
+      case 'do-reset':
+        closeModal();
+        stopDraw();
+        localStorage.removeItem(STORAGE_KEY);
+        S = defaultState();
+        sel.lines = [[]]; sel.active = 0;
+        view = 'home';
+        render();
+        checkDaily();
+        render();
+        break;
+      default:
+        break;
+    }
+  });
+
+  document.addEventListener('change', e => {
+    const key = e.target.dataset.setting;
+    if (!key) return;
+    if (key === 'dailyLimit') {
+      const v = Math.max(0, Math.min(100, Math.floor(+e.target.value || 0)));
+      S.settings.dailyLimit = v;
+      e.target.value = v;
+    } else {
+      S.settings[key] = e.target.checked;
+      if (key === 'sound' && e.target.checked) { Sound.ensure(); Sound.pop(); }
+    }
+    save();
+    toast('設定を保存しました。');
+  });
+
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !$('#modal').hidden) closeModal();
+  });
+
+  // =====================================================================
+  // 毎秒の更新
+  // =====================================================================
+  setInterval(() => {
+    const now = Date.now();
+    if (jstDate(now) !== lastDayChecked) {
+      checkDaily();
+      if (view !== 'draw') render();
+    }
+    if (now > S.lastSeen) S.lastSeen = now;
+    renderHeader();
+    $$('[data-live="eligibility"]').forEach(el => { el.innerHTML = eligibilityHTML(); });
+    checkRest(now);
+  }, 1000);
+  setInterval(save, 30000);
+  window.addEventListener('beforeunload', save);
+
+  // =====================================================================
+  // 起動
+  // =====================================================================
+  if (S.pending) {
+    // 演出中に閉じた場合は、保存済みの結果で精算する（結果は購入時に決まっている）
+    const p = settle();
+    view = 'result';
+    viewParam = p.id;
+    toast('前回の抽選結果を表示しています。');
+  }
+  checkDaily();
+  render();
+})();
