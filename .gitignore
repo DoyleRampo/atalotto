@@ -2,3 +2,6 @@
 .claude/settings.local.json
 node_modules/
 www/
+.env
+.env.*
+__pycache__/

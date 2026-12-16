@@ -19,7 +19,7 @@
 
   const LOTTOS = {
     loto7: {
-      id: 'loto7', name: 'ロト7', max: 37, pick: 7, bonus: 2, price: 300, color: '#e76624', schedule: '毎週金曜',
+      id: 'loto7', name: 'ロト7', max: 37, pick: 7, bonus: 2, price: 300, color: '#db3b57', schedule: '毎週金曜',
       ranks: [
         { rank: 1, main: 7, bonus: 0, prize: 600000000, cond: '本数字7個すべて一致' },
         { rank: 2, main: 6, bonus: 1, prize: 7300000, cond: '本数字6個＋ボーナス数字1個一致' },
@@ -30,7 +30,7 @@
       ],
     },
     loto6: {
-      id: 'loto6', name: 'ロト6', max: 43, pick: 6, bonus: 1, price: 200, color: '#338ced', schedule: '毎週月・木曜',
+      id: 'loto6', name: 'ロト6', max: 43, pick: 6, bonus: 1, price: 200, color: '#2469e8', schedule: '毎週月・木曜',
       ranks: [
         { rank: 1, main: 6, bonus: 0, prize: 200000000, cond: '本数字6個すべて一致' },
         { rank: 2, main: 5, bonus: 1, prize: 10000000, cond: '本数字5個＋ボーナス数字1個一致' },
@@ -40,7 +40,7 @@
       ],
     },
     mini: {
-      id: 'mini', name: 'ミニロト', max: 31, pick: 5, bonus: 1, price: 200, color: '#0aac23', schedule: '毎週火曜',
+      id: 'mini', name: 'ミニロト', max: 31, pick: 5, bonus: 1, price: 200, color: '#008b67', schedule: '毎週火曜',
       ranks: [
         { rank: 1, main: 5, bonus: 0, prize: 10000000, cond: '本数字5個すべて一致' },
         { rank: 2, main: 4, bonus: 1, prize: 150000, cond: '本数字4個＋ボーナス数字1個一致' },
@@ -194,6 +194,8 @@
       },
       plays: [],
       ledger: [],
+      diary: {},
+      ai: { notes: false, weekly: false, lastRun: 0, lastAttempt: 0, report: null, changed: false },
       pending: null,
     };
   }
@@ -214,10 +216,16 @@
     }
   }
   function save() {
-    const json = JSON.stringify(S);
-    try { localStorage.setItem(STORAGE_KEY, json); } catch (e) { /* 容量超過などは無視 */ }
-    // iOS アプリでは端末側の保存領域にも書く（js/boot.js）
-    if (window.AtalottoStore) window.AtalottoStore.persist(json);
+    try {
+      const json = JSON.stringify(S);
+      localStorage.setItem(STORAGE_KEY, json);
+      // iOS アプリでは端末側の保存領域にも書く（js/boot.js）
+      if (window.AtalottoStore) window.AtalottoStore.persist(json);
+      return true;
+    } catch {
+      toast('端末に保存できません。空き容量とブラウザーの設定をご確認ください。', 'warn');
+      return false;
+    }
   }
   let S = load();
 
@@ -255,21 +263,10 @@
     S.lastBonusDate = d;
     S.loginDays += 1;
     addLedger('login', LOGIN_BONUS, `${d} のログインボーナス`);
-    let streakGot = false;
     if (S.streak % STREAK_DAYS === 0) {
       addLedger('streak', STREAK_BONUS, `${S.streak}日連続ログイン`);
-      streakGot = true;
     }
     save();
-    const left = STREAK_DAYS - (S.streak % STREAK_DAYS);
-    showModal(`
-      <h2>今日のログインボーナス</h2>
-      <p class="money-big" style="text-align:center;color:var(--accent)">+${fmtYen(LOGIN_BONUS)}</p>
-      ${streakGot ? `<p class="notice pass">${S.streak}日連続ログイン達成！ 連続ログインボーナス <b>+${fmtYen(STREAK_BONUS)}</b></p>` : ''}
-      <p>連続ログイン <b>${S.streak}日目</b>。${streakGot ? '' : `あと${left}日で連続ログインボーナス ${fmtYen(STREAK_BONUS)}。`}</p>
-      <p class="muted">所持金：${fmtYen(S.money)}</p>
-      <div class="modal-actions"><button class="btn primary" data-act="modal-close">受け取る</button></div>
-    `);
     checkAchievements();
   }
 
@@ -311,6 +308,14 @@
     return { m, b, rank: r ? r.rank : 0, prize: r ? r.prize : 0 };
   }
 
+  // A line keeps its selection method when other lines are added or removed.
+  const selectionMethods = new WeakMap();
+  function automaticLine(lotto) {
+    const nums = quickPick(lotto);
+    selectionMethods.set(nums, 'quick');
+    return nums;
+  }
+
   function purchase(type, lines) {
     const L = LOTTOS[type];
     const now = Date.now();
@@ -340,6 +345,7 @@
     S.pending = {
       id: `${now.toString(36)}${randInt(1e6).toString(36)}`,
       type, lines: lines.map(sortNum), order, main, bonus,
+      methods: lines.map(line => selectionMethods.get(line) || 'manual'),
       set: SET_BALLS[randInt(SET_BALLS.length)],
       results, win, best, cost, realCost: lines.length * L.price,
       usePass, fast, bigWin: best > 0 && best <= L.bigWinRank,
@@ -369,6 +375,8 @@
       if (!st.bestRank || r.rank < st.bestRank) st.bestRank = r.rank;
       if (r.rank === 1 && st.firstJackpot[p.type] == null) st.firstJackpot[p.type] = st.ticketsByType[p.type];
     }
+    cancelAnalysis();
+    S.ai.changed = true;
     S.plays.unshift(p);
     if (S.plays.length > 300) S.plays.length = 300;
     S.pending = null;
@@ -401,7 +409,7 @@
   function checkRest(now) {
     if (!activeSince || now - lastActivity > 15 * MIN) return;
     if (now - activeSince < REST_AFTER) return;
-    if (!$('#modal').hidden || view === 'draw') return;
+    if ($('#modal').open || view === 'draw') return;
     activeSince = now;
     const ds = S.stats.daily[today()] || { spent: 0 };
     showModal(`
@@ -470,10 +478,11 @@
   }
   function showModal(html) {
     $('#modal-card').innerHTML = html;
-    $('#modal').hidden = false;
+    $('#modal-card h2').id = 'dialog-title';
+    $('#modal').showModal();
   }
   function closeModal() {
-    $('#modal').hidden = true;
+    $('#modal').close();
     $('#modal-card').innerHTML = '';
   }
 
@@ -489,68 +498,117 @@
       toast('抽選中です。終わるまでお待ちください（スキップもできます）。', 'warn');
       return;
     }
+    if (v === 'diary') diaryDate = param || today();
     view = v;
     viewParam = param;
     render();
     window.scrollTo({ top: 0 });
   }
 
+
+  const navigation = [
+    ['home', 'house', 'ホーム'], ['play', 'ticket', 'ロト購入'],
+    ['diary', 'book-open', '日記'], ['analysis', 'sparkles', 'AI分析'], ['records', 'chart-no-axes-column', '記録'],
+  ];
+  $('#tabs').innerHTML = navigation.map(([id, glyph, label]) =>
+    `<button data-act="nav" data-view="${id}">${icon(glyph)}${label}</button>`).join('');
+
   function render() {
-    $$('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.view === view));
-    $('#main').innerHTML = (VIEWS[view] || VIEWS.home)();
+    const section = { history: 'records', achievements: 'records', draw: 'play', result: 'play' }[view] || view;
+    $$('.tabs button, .tools button').forEach(button => {
+      button.classList.toggle('active', button.dataset.view === section);
+      if (button.dataset.view === section) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    });
+    const recordMenu = section === 'records' ? `<nav class="segmented" aria-label="記録の種類">
+      ${[['records', '集計'], ['history', '履歴'], ['achievements', '実績']].map(([id, label]) =>
+        `<button data-act="nav" data-view="${id}" class="${view === id ? 'active' : ''}">${label}</button>`).join('')}
+    </nav>` : '';
+    const balance = ['play', 'draw', 'shop'].includes(view) ?
+      `<div class="compact-wallet"><span class="coin"></span>所持金 <b>${fmtYen(S.money)}</b><span id="status"></span></div>` : '';
+    $('#main').innerHTML = balance + recordMenu + VIEWS[view]();
     renderHeader();
     if (AFTER[view]) AFTER[view]();
   }
 
   function renderHeader() {
-    const now = Date.now();
-    $('#money').textContent = fmtYen(S.money);
-    let html = '';
-    if (S.pending) html += `<span class="pill">抽選中</span>`;
-    else if (passActive(now)) html += `<span class="pill pass">パス 残り${fmtDur(S.passUntil - now)}・本日${passUsedToday()}/${PASS_DAILY_LIMIT}回</span>`;
-    else {
-      const cd = cooldownLeft(now);
-      html += cd > 0 ? `<span class="pill">次の参加まで ${fmtDur(cd)}</span>` : `<span class="pill ok">参加できます</span>`;
-    }
-    $('#status').innerHTML = html;
+    const status = $('#status');
+    if (!status) return;
+    const eligibility = canPlay();
+    const text = S.pending ? '抽選中' : passActive() && eligibility.ok ?
+      `パス残り ${fmtDur(S.passUntil - Date.now())}` :
+      eligibility.ok ? '参加できます' : eligibility.cooldown ? `次の参加まで ${fmtDur(eligibility.cooldown)}` : '本日の上限に到達';
+    status.classList.toggle('ok', eligibility.ok);
+    if (status.textContent !== text) status.textContent = text;
   }
 
-  // ---------------------------------------------------------------------
-  // ホーム
-  // ---------------------------------------------------------------------
+  function loginDetails() {
+    const step = (S.streak - 1) % STREAK_DAYS + 1;
+    const total = LOGIN_BONUS + (step === STREAK_DAYS ? STREAK_BONUS : 0);
+    showModal(`
+      <h2>ログインボーナス</h2>
+      <p>今日のボーナス <b class="plus">+${fmtYen(total)}</b> を受け取りました。</p>
+      <div class="stamps">${Array.from({length: STREAK_DAYS}, (_, i) =>
+        `<span class="${i < step ? 'done' : ''}">${icon(i < step ? 'check' : 'gift')}${i+1}日</span>`).join('')}</div>
+      <p>毎日 ${fmtYen(LOGIN_BONUS)}、さらに7日連続で ${fmtYen(STREAK_BONUS)} のボーナス！</p>
+      <div class="modal-actions"><button class="btn primary" data-act="modal-close">閉じる</button></div>`);
+  }
+
   function homeView() {
     const d = S.stats.daily[today()] || { spent: 0, won: 0 };
-    const left = STREAK_DAYS - (S.streak % STREAK_DAYS);
-    const now = Date.now();
+    const entry = S.diary[today()];
     const cards = TYPE_ORDER.map(id => {
       const L = LOTTOS[id];
       return `
-        <div class="card lotto-card" style="--lc:${L.color}">
-          <h3>${L.name}</h3>
-          <dl>
-            <dt>数字</dt><dd>1〜${L.max}から${L.pick}個</dd>
-            <dt>1口</dt><dd>${fmtYen(L.price)}</dd>
-            <dt>1等（目安）</dt><dd>${fmtYen(L.ranks[0].prize)}</dd>
-            <dt>1等の確率</dt><dd>${oneIn(L.ranks[0].prob)}</dd>
-            <dt>1口の期待値</dt><dd>約${fmtYen(L.ev)}（${pct(L.ev / L.price)}）</dd>
-          </dl>
-          <button class="btn primary" data-act="start-play" data-type="${id}">数字を選ぶ</button>
-        </div>`;
+        <button class="lotto-card ${id}" data-act="start-play" data-type="${id}">
+          <span class="lotto-top">
+            <span class="art" aria-hidden="true"><span class="orb"><b>${L.pick}</b></span></span>
+            <span class="lotto-info"><strong>${L.name}</strong>
+              <span>1口 <b>${fmtYen(L.price)}</b></span>
+              <span class="prize">1等 <b>${fmtShort(L.ranks[0].prize)}円</b></span>
+            </span>
+          </span>
+          <span class="choose">数字を選ぶ ${icon('chevron-right')}</span>
+        </button>`;
     }).join('');
     return `
-      <section class="card hero">
-        <span class="title-badge">称号：${currentTitle()}</span>
-        <div class="money-big">${fmtYen(S.money)}</div>
-        <div class="hero-stats">
-          <span>連続ログイン ${S.streak}日（あと${left}日で +${fmtYen(STREAK_BONUS)}）</span>
-          <span>本日の参加 ${playsToday()}回</span>
-          <span>本日の購入額 ${fmtYen(d.spent)}</span>
-          <span>本日の当選額 ${fmtYen(d.won)}</span>
+      <section class="hero">
+        <div class="hero-art"></div>
+        <div class="hero-copy">
+          <h1>${icon('wallet')}現在の所持金</h1>
+          <div class="money ${S.money >= 1000000 ? 'long' : ''}"><span class="coin"></span><b id="money">${S.money.toLocaleString('ja-JP')}<small>円</small></b></div>
+          <button class="login" data-act="bonus">${icon('gift')}連続ログイン <b>${S.streak}日目</b>${icon('chevron-right')}</button>
         </div>
-        <div data-live="eligibility">${eligibilityHTML()}</div>
-        ${passActive(now) ? '' : `<p class="muted" style="margin:.8rem 0 0;font-size:.85rem">1週間 買い放題パス（${fmtYen(PASS_PRICE)}）で、待ち時間なし・代金0円に。 <button class="btn small" data-act="nav" data-view="shop">ショップへ</button></p>`}
       </section>
-      <div class="grid3">${cards}</div>
+      <section class="lotteries">
+        <div class="section-heading">
+          <h2>${icon('ticket')}ロトを選ぶ</h2>
+          <span id="status"></span>
+          <button class="text-btn help" data-act="nav" data-view="help">${icon('circle-help')}遊び方</button>
+        </div>
+        <div class="lotteries-grid">${cards}</div>
+      </section>
+      <div class="home-panels">
+        <section class="card checkin">
+          <div class="section-heading">
+            <h2>${icon('notebook-pen')}今日の気分は？</h2>
+            <button class="text-btn" data-act="diary-day" data-day="${today()}">${entry ? '日記を編集' : '日記を書く'}${icon('chevron-right')}</button>
+          </div>
+          ${Journal.moods(entry?.mood, 'home-mood')}
+        </section>
+        <button class="card insight" data-act="nav" data-view="analysis">
+          <span class="insight-art" aria-hidden="true"><i></i><i></i><i></i>${icon('sparkles')}</span>
+          <span><strong>AIで振り返る</strong>
+          <span>${S.ai.report ? '前回の分析レポートを見る' : '気分や行動と当選結果の傾向をチェック'}</span>
+          <b>分析を見る ${icon('arrow-right')}</b></span>
+        </button>
+      </div>
+      <section class="card today">
+        <div class="section-heading"><h2>${icon('chart-no-axes-combined')}今日の記録</h2>
+        <button class="text-btn" data-act="nav" data-view="history">履歴${icon('chevron-right')}</button></div>
+        <div class="tiles"><div class="tile">参加回数<b>${playsToday()}回</b></div>
+          <div class="tile">購入額<b>${fmtYen(d.spent)}</b></div><div class="tile">当選額<b>${fmtYen(d.won)}</b></div></div>
+      </section>
     `;
   }
 
@@ -672,10 +730,9 @@
     const e = canPlay();
     if (!s.complete || !e.ok || S.money < s.cost) { closeModal(); toast(e.ok ? '購入できません。' : e.msg, 'warn'); return; }
     Sound.ensure();
-    purchase(sel.type, sel.lines.map(l => [...l]));
+    purchase(sel.type, sel.lines);
     closeModal();
-    view = 'draw';
-    render();
+    go('draw');
   }
 
   // ---------------------------------------------------------------------
@@ -701,10 +758,11 @@
           <span class="setball">本日のセット球：${p.set}</span>
           ${p.fast ? '<span class="setball">高速抽選</span>' : ''}
         </div>
-        <div class="countdown" id="countdown"></div>
         <div class="phase" id="phase">まもなく抽選が始まります</div>
         <div class="drum-wrap">
-          <div class="drum skin-${S.skins.drum}" id="drum"></div>
+          <div class="drum skin-${S.skins.drum}" id="drum">
+            <div class="countdown" id="countdown"></div>
+          </div>
           <div class="chute"></div>
         </div>
         <div class="tray" id="tray">${slots.join('')}</div>
@@ -736,6 +794,35 @@
     drawCtl = null;
   }
 
+  // Resolve overlaps before the wall bounce, so the balls settle in a pile during the countdown.
+  function separateBalls(balls, diameter) {
+    for (let i = 0; i < balls.length; i++) {
+      const a = balls[i];
+      if (!a.active) continue;
+      for (let j = i + 1; j < balls.length; j++) {
+        const b = balls[j];
+        if (!b.active) continue;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const squared = dx * dx + dy * dy;
+        if (squared >= diameter * diameter || squared === 0) continue;
+        const distance = Math.sqrt(squared);
+        const nx = dx / distance, ny = dy / distance;
+        const overlap = (diameter - distance) / 2;
+        a.x -= overlap * nx;
+        a.y -= overlap * ny;
+        b.x += overlap * nx;
+        b.y += overlap * ny;
+        const speed = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
+        if (speed <= 0) continue;
+        const impulse = speed * .86;
+        a.vx -= impulse * nx;
+        a.vy -= impulse * ny;
+        b.vx += impulse * nx;
+        b.vy += impulse * ny;
+      }
+    }
+  }
+
   function initDrum(ctl, L) {
     const drum = $('#drum');
     const size = drum.clientWidth;
@@ -754,19 +841,23 @@
     let last = performance.now();
     const step = ts => {
       if (ctl.cancelled) return;
-      const dt = Math.min(0.04, (ts - last) / 1000);
+      const dt = Math.max(0, Math.min(0.032, (ts - last) / 1000));
       last = ts;
       const mix = ctl.mix;
       for (const b of ctl.balls) {
         if (!b.active) continue;
         b.vy += 900 * dt; // 重力
         if (mix > 0) {
-          if (b.y > R * 0.35) b.vy -= (1500 + Math.random() * 1800) * mix * dt; // 下からの送風
+          if (b.y > R * 0.35) b.vy -= (2400 + Math.random() * 2400) * mix * dt; // 下からの送風
           b.vx += (Math.random() - 0.5) * 2600 * mix * dt;
         }
         b.vx *= 0.995;
         b.x += b.vx * dt;
         b.y += b.vy * dt;
+      }
+      separateBalls(ctl.balls, bs);
+      for (const b of ctl.balls) {
+        if (!b.active) continue;
         const d = Math.hypot(b.x, b.y);
         if (d > R) {
           const nx = b.x / d, ny = b.y / d;
@@ -777,7 +868,7 @@
         }
         b.el.style.transform = `translate(${size / 2 + b.x - bs / 2}px, ${size / 2 + b.y - bs / 2}px)`;
       }
-      ctl.raf = requestAnimationFrame(step);
+      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) ctl.raf = requestAnimationFrame(step);
     };
     ctl.raf = requestAnimationFrame(step);
   }
@@ -892,12 +983,15 @@
       </section>
       <section class="card">
         <h3 style="margin-top:0">あなたの数字</h3>
-        <div class="table-wrap"><table>
+        <div class="table-wrap result-lines"><table>
           <tr><th></th><th>数字</th><th class="r">一致</th><th>等級</th><th class="r">当選金</th></tr>
           ${rows}
         </table></div>
         <p class="muted" style="font-size:.8rem">実線の枠＝本数字と一致、点線の枠＝ボーナス数字と一致</p>
       </section>
+      <button class="diary-link" data-act="diary-day" data-day="${jstDate(p.at)}">
+        ${icon('notebook-pen')}${S.diary[jstDate(p.at)] ? 'この日の日記を見る' : 'この日の気分や買い方を記録する'} ${icon('chevron-right')}
+      </button>
       <section class="card">
         <div class="tiles">
           <div class="tile"><div class="k">代金</div><div class="v">${fmtYen(p.cost)}${p.usePass ? '<small>（パス）</small>' : ''}</div></div>
@@ -1259,7 +1353,7 @@
       </section>
       <section class="card">
         <h3 style="margin-top:0">データ</h3>
-        <p class="muted" style="font-size:.85rem">データはこのブラウザの中だけに保存されています。</p>
+        <p class="muted" style="font-size:.85rem">日記・履歴・AIレポートはこのブラウザに保存されます。AI分析時の送信内容は「AI分析」から設定できます。</p>
         <button class="btn danger" data-act="reset">すべてのデータを消去</button>
       </section>
     `;
@@ -1267,7 +1361,7 @@
   function confirmReset() {
     showModal(`
       <h2>すべてのデータを消去</h2>
-      <p>所持金・履歴・実績・パス・スキンなど、<b>すべてのデータが消えます。元に戻せません。</b></p>
+      <p>日記・AIレポート・所持金・履歴・実績・パス・スキンなど、<b>すべてのデータが消えます。元に戻せません。</b></p>
       <div class="modal-actions">
         <button class="btn" data-act="modal-close">キャンセル</button>
         <button class="btn danger" data-act="do-reset">消去する</button>
@@ -1275,7 +1369,132 @@
     `);
   }
 
+
+  const aiReady = document.querySelector('meta[name="analysis"]').content === 'ready';
+  let analysisRequest = null;
+  let analysisError = '';
+  let diaryDate = today();
+  let byDay = false;
+
+  function diaryView() {
+    const draws = S.plays.filter(p => jstDate(p.at) === diaryDate)
+      .map(p => ({ ...p, name: LOTTOS[p.type].name }));
+    return Journal.editor(diaryDate, S.diary, today(), draws);
+  }
+
+  function openDiary(day) {
+    if (!day || day > today() || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return;
+    go('diary', day);
+  }
+
+  function updateDiary(day, entry) {
+    const previous = S.diary[day];
+    const hasContent = entry.mood || entry.activities?.length || entry.strategies?.length || entry.memo?.trim();
+    if (hasContent) S.diary[day] = entry;
+    else delete S.diary[day];
+    const oldReport = S.ai.report;
+    if (previous && (!hasContent || S.ai.notes && previous.memo !== entry.memo)) S.ai.report = null;
+    S.ai.changed = true;
+    if (!save()) {
+      if (previous) S.diary[day] = previous;
+      else delete S.diary[day];
+      S.ai.report = oldReport;
+      return false;
+    }
+    cancelAnalysis();
+    return true;
+  }
+
+  function selectTag(day, field, value) {
+    const entry = { ...S.diary[day] };
+    if (field === 'mood') entry.mood = entry.mood === value ? '' : value;
+    else {
+      const tags = new Set(entry[field]);
+      if (tags.has(value)) tags.delete(value);
+      else tags.add(value);
+      entry[field] = [...tags];
+    }
+    if (!updateDiary(day, entry)) return;
+    render();
+    const selector = field === 'mood' ? '.mood' : `[data-field="${field}"]`;
+    $(`${selector}[data-value="${value}"]`)?.focus({ preventScroll: true });
+  }
+
+  function analysisData() {
+    const first = jstDate(Date.now() - 29 * DAY);
+    const last = today();
+    const draws = S.plays.map(p => ({ ...p, day: jstDate(p.at), name: LOTTOS[p.type].name }))
+      .filter(p => p.day >= first && p.day <= last);
+    return Journal.summarize(draws, S.diary, S.ai.notes);
+  }
+
+  function analysisView() {
+    return Journal.analysis(analysisData(), S.ai, aiReady, !!analysisRequest, analysisError, byDay);
+  }
+
+  function cancelAnalysis() {
+    analysisRequest?.abort();
+    analysisRequest = null;
+    analysisError = '';
+  }
+
+  async function analyze(data) {
+    if (!aiReady || !data.tickets || analysisRequest) return;
+    const request = new AbortController();
+    analysisRequest = request;
+    analysisError = '';
+    if (view === 'analysis') render();
+    const deadline = setTimeout(() => request.abort(), 45000);
+    try {
+      const response = await fetch('api/analysis', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+        signal: request.signal,
+      });
+      if (!response.ok) throw new Error(String(response.status));
+      const { text } = await response.json();
+      if (analysisRequest !== request) return;
+      if (typeof text !== 'string' || !text.trim()) throw new Error('empty');
+      S.ai.report = { text, days: data.days, date: today() };
+      S.ai.lastRun = Date.now();
+      S.ai.changed = false;
+      if (save() && view !== 'analysis') toast('AIレポートができました。', 'good');
+    } catch (error) {
+      if (analysisRequest !== request) return;
+      analysisError = error.message === '429' ? '利用上限に達しました。時間をおいて再試行してください。' :
+        'AI分析が完了しませんでした。通信とサーバーの設定をご確認ください。';
+      if (view !== 'analysis') toast(analysisError, 'warn');
+    } finally {
+      clearTimeout(deadline);
+      if (analysisRequest === request) {
+        analysisRequest = null;
+        if (view === 'analysis' || view === 'home') render();
+      }
+    }
+  }
+
+  function weeklyAnalysis() {
+    const ai = S.ai;
+    if (!aiReady || !ai.weekly || !ai.changed || analysisRequest || S.pending) return;
+    const now = Date.now();
+    if (now - ai.lastRun < 7 * DAY || now - ai.lastAttempt < DAY) return;
+    const data = analysisData();
+    if (!data.tickets) return;
+    ai.lastAttempt = now;
+    if (save()) analyze(data);
+  }
+
+  document.addEventListener('input', e => {
+    if (e.target.id !== 'memo') return;
+    const entry = { ...S.diary[diaryDate], memo: e.target.value };
+    const saved = updateDiary(diaryDate, entry);
+    $('#save-state').textContent = saved ? (S.diary[diaryDate] ? '保存済み' : '未記入') : '保存できませんでした';
+    $('[data-act="diary-remove"]').hidden = !S.diary[diaryDate];
+  });
+
   const VIEWS = {
+    diary: diaryView, analysis: analysisView,
     home: homeView, play: playView, draw: drawView, result: resultView, shop: shopView,
     records: recordsView, history: historyView, achievements: achievementsView, help: helpView, settings: settingsView,
   };
@@ -1291,7 +1510,7 @@
     c.width = W * dpr; c.height = H * dpr;
     const ctx = c.getContext('2d');
     ctx.scale(dpr, dpr);
-    const colors = ['#f2b631', '#338ced', '#e76624', '#0aac23', '#ee7fac', '#9887ef', '#ffffff'];
+    const colors = ['#f2b631', '#2469e8', '#db3b57', '#008b67', '#ee7fac', '#9887ef', '#ffffff'];
     const parts = [];
     const dur = rank <= 3 ? 5000 : 3000;
     const start = performance.now();
@@ -1351,6 +1570,54 @@
     const act = t.dataset.act;
     const L = LOTTOS[sel.type];
     switch (act) {
+      case 'bonus':
+        loginDetails();
+        break;
+      case 'diary-day':
+        openDiary(t.dataset.day);
+        break;
+      case 'move-day':
+        openDiary(new Date(Date.parse(diaryDate) + Number(t.dataset.step) * DAY).toISOString().slice(0, 10));
+        break;
+      case 'home-mood':
+        selectTag(today(), 'mood', t.dataset.value);
+        break;
+      case 'mood':
+      case 'diary-chip':
+        selectTag(diaryDate, t.dataset.field || 'mood', t.dataset.value);
+        break;
+      case 'diary-remove':
+        showModal(`<h2>この日の日記を削除しますか？</h2>
+          <p>${diaryDate} の気分・タグ・メモとAIレポートを削除します。抽選結果は残ります。</p>
+          <div class="modal-actions"><button class="btn" data-act="modal-close">キャンセル</button>
+          <button class="btn danger" data-act="diary-delete">削除する</button></div>`);
+        break;
+      case 'diary-delete':
+        closeModal();
+        if (updateDiary(diaryDate, {})) render();
+        break;
+      case 'unit':
+        byDay = t.dataset.unit === 'day';
+        render();
+        $(`[data-unit="${t.dataset.unit}"]`).focus({ preventScroll: true });
+        break;
+      case 'analyze':
+        showModal(`<h2>AIで分析しますか？</h2>
+          <p>直近30日間の気分・行動・買い方と当選結果の集計を OpenAI に送信します。API 利用料がかかります。</p>
+          <p class="notice">${S.ai.notes ? '参加日のメモ本文も送信します。' : 'メモ本文は端末内に残ります。'}</p>
+          <div class="modal-actions"><button class="btn" data-act="modal-close">キャンセル</button>
+          <button class="btn primary" data-act="run-analysis">送信して分析</button></div>`);
+        break;
+      case 'run-analysis':
+        closeModal();
+        analyze(analysisData());
+        break;
+      case 'clear-report':
+        cancelAnalysis();
+        S.ai.report = null;
+        save();
+        render();
+        break;
       case 'nav':
         closeModal();
         go(t.dataset.view);
@@ -1369,6 +1636,8 @@
       case 'num': {
         const n = +t.dataset.n;
         const cur = sel.lines[sel.active];
+        if (selectionMethods.get(cur) === 'repeat') selectionMethods.delete(cur);
+        else if (selectionMethods.has(cur)) selectionMethods.set(cur, 'edited');
         const i = cur.indexOf(n);
         if (i >= 0) cur.splice(i, 1);
         else if (cur.length < L.pick) cur.push(n);
@@ -1386,7 +1655,7 @@
         break;
       case 'line-qp':
         e.stopPropagation();
-        sel.lines[+t.dataset.i] = quickPick(L);
+        sel.lines[+t.dataset.i] = automaticLine(L);
         render();
         break;
       case 'line-del': {
@@ -1406,11 +1675,11 @@
         render();
         break;
       case 'qp-all':
-        sel.lines = sel.lines.map(() => quickPick(L));
+        sel.lines = sel.lines.map(() => automaticLine(L));
         render();
         break;
       case 'fill-qp':
-        sel.lines = Array.from({ length: MAX_LINES }, () => quickPick(L));
+        sel.lines = Array.from({ length: MAX_LINES }, () => automaticLine(L));
         sel.active = 0;
         render();
         break;
@@ -1428,7 +1697,11 @@
         const p = S.plays.find(x => x.id === t.dataset.id);
         if (!p) break;
         sel.type = p.type;
-        sel.lines = p.lines.map(l => [...l]);
+        sel.lines = p.lines.map(nums => {
+          const line = [...nums];
+          selectionMethods.set(line, 'repeat');
+          return line;
+        });
         sel.active = 0;
         sel.showErrors = false;
         view = 'play';
@@ -1464,6 +1737,7 @@
         stopDraw();
         localStorage.removeItem(STORAGE_KEY);
         if (window.AtalottoStore) window.AtalottoStore.clear();
+        cancelAnalysis();
         S = defaultState();
         sel.lines = [[]]; sel.active = 0;
         view = 'home';
@@ -1477,6 +1751,23 @@
   });
 
   document.addEventListener('change', e => {
+    if (e.target.id === 'diary-date') {
+      if (e.target.validity.valid && e.target.value) openDiary(e.target.value);
+      else e.target.value = diaryDate;
+      return;
+    }
+    const field = e.target.dataset.ai;
+    if (field) {
+      S.ai[field] = e.target.checked;
+      if (field === 'weekly' && S.ai.weekly) S.ai.lastRun = Date.now();
+      if (field === 'notes') {
+        S.ai.changed = true;
+        if (!S.ai.notes) S.ai.report = null;
+      }
+      save();
+      render();
+      return;
+    }
     const key = e.target.dataset.setting;
     if (!key) return;
     if (key === 'dailyLimit') {
@@ -1492,7 +1783,7 @@
   });
 
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && !$('#modal').hidden) closeModal();
+    if (e.key === 'Escape' && $('#modal').open) closeModal();
   });
 
   // =====================================================================
@@ -1503,16 +1794,38 @@
     if (jstDate(now) !== lastDayChecked) {
       checkDaily();
       if (view !== 'draw') render();
+      weeklyAnalysis();
     }
     if (now > S.lastSeen) S.lastSeen = now;
     renderHeader();
     $$('[data-live="eligibility"]').forEach(el => { el.innerHTML = eligibilityHTML(); });
     checkRest(now);
   }, 1000);
-  setInterval(save, 30000);
-  window.addEventListener('beforeunload', save);
-  // iOS アプリでは beforeunload が来ないので、画面が裏に回ったときにも保存する
-  document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
+  // Every action saves immediately. Avoid overwriting newer entries when another tab closes.
+  window.addEventListener('storage', event => {
+    if (event.key !== STORAGE_KEY && event.key !== null) return;
+    const previous = S;
+    S = load();
+    const diaryChanged = JSON.stringify(S.diary) !== JSON.stringify(previous.diary);
+    if (S.ai.lastAttempt !== previous.ai.lastAttempt || (!S.ai.weekly && previous.ai.weekly) ||
+        S.ai.notes !== previous.ai.notes || diaryChanged) {
+      cancelAnalysis();
+    }
+    if (view === 'draw' && previous.pending?.id === S.pending?.id) return;
+    if (view === 'draw') {
+      stopDraw();
+      view = 'home';
+    }
+    const editing = view === 'diary' && document.activeElement?.id === 'memo';
+    if (editing && !diaryChanged && previous.plays[0]?.id === S.plays[0]?.id) return;
+    const memo = editing ? $('#memo') : null;
+    if ($('#modal').open) closeModal();
+    render();
+    if (memo && memo.value === $('#memo').value) {
+      $('#memo').focus({ preventScroll: true });
+      $('#memo').setSelectionRange(memo.selectionStart, memo.selectionEnd);
+    }
+  });
 
   // =====================================================================
   // 起動
@@ -1526,4 +1839,8 @@
   }
   checkDaily();
   render();
+  weeklyAnalysis();
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) weeklyAnalysis();
+  });
 })();
