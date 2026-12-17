@@ -15,6 +15,8 @@ STATIC = {
     "/css/style.css": "text/css",
     "/css/journal.css": "text/css",
     "/js/app.js": "text/javascript",
+    "/js/boot.js": "text/javascript",
+    "/js/gestures.js": "text/javascript",
     "/js/journal.js": "text/javascript",
     "/assets/icons.svg": "image/svg+xml",
     "/assets/brand.svg": "image/svg+xml",

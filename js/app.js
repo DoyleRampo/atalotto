@@ -492,29 +492,68 @@
   let view = 'home';
   let viewParam = null;
   const sel = { type: 'loto6', lines: [[]], active: 0, showErrors: false };
+  const backStack = [];
+  const main = $('#main');
+  const tabs = $('#tabs');
 
-  function go(v, param = null) {
-    if (view === 'draw' && v !== 'draw' && S.pending) {
+  function showPage(page, param = null, scroll = 0, returning = false) {
+    if (page === 'diary') diaryDate = param || today();
+    view = page;
+    viewParam = param;
+    render();
+    window.scrollTo({ top: scroll });
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      main.animate([
+        { opacity: .45, transform: returning ? 'translateX(24px)' : 'translateY(7px)' },
+        { opacity: 1, transform: 'none' },
+      ], { duration: 190, easing: 'ease-out' });
+    }
+  }
+
+  function go(page, param = null) {
+    if (view === 'draw' && S.pending) {
       toast('抽選中です。終わるまでお待ちください（スキップもできます）。', 'warn');
       return;
     }
-    if (v === 'diary') diaryDate = param || today();
-    view = v;
-    viewParam = param;
-    render();
-    window.scrollTo({ top: 0 });
+    if (page === 'diary') param = param || today();
+    if (page === view && param === viewParam) {
+      window.scrollTo({ top: 0 });
+      return;
+    }
+    if (page === 'home' || page === 'draw') {
+      // A completed purchase returns to home, never to a live draw or submitted ticket.
+      backStack.length = 0;
+    } else {
+      backStack.push({ page: view, param: viewParam, scroll: window.scrollY });
+      if (backStack.length > 50) backStack.shift();
+    }
+    showPage(page, param);
   }
 
+  function canGoBack() {
+    return view !== 'home' && view !== 'draw';
+  }
+
+  function goBack() {
+    if (!canGoBack() || $('#modal').open) return;
+    const previous = backStack.pop() || { page: 'home' };
+    showPage(previous.page, previous.param, previous.scroll, true);
+  }
 
   const navigation = [
     ['home', 'house', 'ホーム'], ['play', 'ticket', 'ロト購入'],
     ['diary', 'book-open', '日記'], ['analysis', 'sparkles', 'AI分析'], ['records', 'chart-no-axes-column', '記録'],
   ];
-  $('#tabs').innerHTML = navigation.map(([id, glyph, label]) =>
-    `<button data-act="nav" data-view="${id}">${icon(glyph)}${label}</button>`).join('');
+  tabs.innerHTML = navigation.map(([id, glyph, label]) =>
+    `<button data-act="nav" data-view="${id}" data-label="${label}">${icon(glyph)}${label}</button>`).join('');
+  bindNavigationGestures(tabs, main, () => canGoBack() && !$('#modal').open, goBack);
 
   function render() {
     const section = { history: 'records', achievements: 'records', draw: 'play', result: 'play' }[view] || view;
+    $('#back').hidden = !canGoBack();
+    const tabIndex = navigation.findIndex(([id]) => id === section);
+    tabs.style.setProperty('--active-index', Math.max(0, tabIndex));
+    tabs.classList.toggle('has-active', tabIndex >= 0);
     $$('.tabs button, .tools button').forEach(button => {
       button.classList.toggle('active', button.dataset.view === section);
       if (button.dataset.view === section) button.setAttribute('aria-current', 'page');
@@ -618,10 +657,14 @@
   function setType(t) {
     if (sel.type !== t) {
       sel.type = t;
-      sel.lines = [[]];
-      sel.active = 0;
-      sel.showErrors = false;
+      clearTicket();
     }
+  }
+
+  function clearTicket() {
+    sel.lines = [[]];
+    sel.active = 0;
+    sel.showErrors = false;
   }
   function playSummary() {
     const L = LOTTOS[sel.type];
@@ -731,6 +774,7 @@
     if (!s.complete || !e.ok || S.money < s.cost) { closeModal(); toast(e.ok ? '購入できません。' : e.msg, 'warn'); return; }
     Sound.ensure();
     purchase(sel.type, sel.lines);
+    clearTicket();
     closeModal();
     go('draw');
   }
@@ -938,11 +982,8 @@
   function finishDraw() {
     stopDraw();
     const p = settle();
-    if (!p) { view = 'home'; render(); return; }
-    view = 'result';
-    viewParam = p.id;
-    render();
-    window.scrollTo({ top: 0 });
+    if (!p) { showPage('home'); return; }
+    showPage('result', p.id);
     if (p.win > 0) {
       Sound.fanfare(p.best <= 3);
       if (S.skins.fx !== 'fx-none') playFx(S.skins.fx, p.best);
@@ -963,12 +1004,11 @@
       return `<tr>
         <td><b style="color:var(--accent)">${LINE_LABELS[i]}</b></td>
         <td><span class="balls">${balls}</span></td>
-        <td class="r">${r.m}個${L.bonus ? `＋B${r.b}` : ''}</td>
+        <td class="r">${r.m}個${r.b ? `＋ボーナス${r.b}個` : ''}</td>
         <td>${r.rank ? `<span class="rank-tag r${r.rank}">${r.rank}等</span>` : '<span class="muted">はずれ</span>'}</td>
         <td class="r">${r.prize ? fmtYen(r.prize) : '—'}</td>
       </tr>`;
     }).join('');
-    const isLatest = S.plays[0] && S.plays[0].id === p.id;
     return `
       <section class="card result-head">
         <p class="muted" style="margin:0">${fmtDateTime(p.at)} ／ ${L.name} ／ セット球 ${p.set}</p>
@@ -979,7 +1019,7 @@
           <span class="sep">＋</span>
           ${p.bonus.map(n => ballHTML(n, 'bhit')).join('')}
         </div>
-        <p class="muted" style="font-size:.8rem;margin:.4rem 0 0">出た順：${p.order.join(' → ')}（右の点線がボーナス数字）</p>
+        <p class="muted draw-order">出た順　${p.order.join('→')}</p>
       </section>
       <section class="card">
         <h3 style="margin-top:0">あなたの数字</h3>
@@ -987,11 +1027,17 @@
           <tr><th></th><th>数字</th><th class="r">一致</th><th>等級</th><th class="r">当選金</th></tr>
           ${rows}
         </table></div>
-        <p class="muted" style="font-size:.8rem">実線の枠＝本数字と一致、点線の枠＝ボーナス数字と一致</p>
+        <div class="match-key">
+          <span>本数字と一致</span>
+          <span>ボーナス数字と一致</span>
+        </div>
       </section>
-      <button class="diary-link" data-act="diary-day" data-day="${jstDate(p.at)}">
-        ${icon('notebook-pen')}${S.diary[jstDate(p.at)] ? 'この日の日記を見る' : 'この日の気分や買い方を記録する'} ${icon('chevron-right')}
-      </button>
+      <div class="result-actions">
+        <button class="btn primary big" data-act="nav" data-view="home">${icon('house')}ホームに戻る</button>
+        <button class="diary-link" data-act="diary-day" data-day="${jstDate(p.at)}">
+          ${icon('notebook-pen')}${S.diary[jstDate(p.at)] ? 'この日の日記を見る' : 'この日の気分や買い方を記録する'} ${icon('chevron-right')}
+        </button>
+      </div>
       <section class="card">
         <div class="tiles">
           <div class="tile"><div class="k">代金</div><div class="v">${fmtYen(p.cost)}${p.usePass ? '<small>（パス）</small>' : ''}</div></div>
@@ -1001,12 +1047,6 @@
         </div>
         <p class="notice" style="margin-top:1rem">本物で同じように買っていたら：代金 <b>${fmtYen(p.realCost)}</b>、当選金 <b>約${fmtYen(p.win)}</b>（目安額で換算）</p>
       </section>
-      <div class="row" style="justify-content:center">
-        ${isLatest ? `<button class="btn primary" data-act="again-same" data-id="${p.id}">同じ数字でもう一度</button>` : ''}
-        <button class="btn" data-act="start-play" data-type="${p.type}">数字を選び直す</button>
-        <button class="btn" data-act="nav" data-view="home">ホームへ</button>
-      </div>
-      <div data-live="eligibility" style="max-width:520px;margin:1rem auto 0">${eligibilityHTML()}</div>
     `;
   }
 
@@ -1618,6 +1658,9 @@
         save();
         render();
         break;
+      case 'back':
+        goBack();
+        break;
       case 'nav':
         closeModal();
         go(t.dataset.view);
@@ -1636,8 +1679,7 @@
       case 'num': {
         const n = +t.dataset.n;
         const cur = sel.lines[sel.active];
-        if (selectionMethods.get(cur) === 'repeat') selectionMethods.delete(cur);
-        else if (selectionMethods.has(cur)) selectionMethods.set(cur, 'edited');
+        if (selectionMethods.has(cur)) selectionMethods.set(cur, 'edited');
         const i = cur.indexOf(n);
         if (i >= 0) cur.splice(i, 1);
         else if (cur.length < L.pick) cur.push(n);
@@ -1693,22 +1735,6 @@
         Sound.ensure();
         finishDraw();
         break;
-      case 'again-same': {
-        const p = S.plays.find(x => x.id === t.dataset.id);
-        if (!p) break;
-        sel.type = p.type;
-        sel.lines = p.lines.map(nums => {
-          const line = [...nums];
-          selectionMethods.set(line, 'repeat');
-          return line;
-        });
-        sel.active = 0;
-        sel.showErrors = false;
-        view = 'play';
-        render();
-        openConfirm();
-        break;
-      }
       case 'show-play':
         go('result', t.dataset.id);
         break;
@@ -1739,11 +1765,9 @@
         if (window.AtalottoStore) window.AtalottoStore.clear();
         cancelAnalysis();
         S = defaultState();
-        sel.lines = [[]]; sel.active = 0;
-        view = 'home';
-        render();
+        clearTicket();
         checkDaily();
-        render();
+        go('home');
         break;
       default:
         break;
@@ -1814,7 +1838,9 @@
     if (view === 'draw' && previous.pending?.id === S.pending?.id) return;
     if (view === 'draw') {
       stopDraw();
+      backStack.length = 0;
       view = 'home';
+      viewParam = null;
     }
     const editing = view === 'diary' && document.activeElement?.id === 'memo';
     if (editing && !diaryChanged && previous.plays[0]?.id === S.plays[0]?.id) return;

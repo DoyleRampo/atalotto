@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#ffffff">
   <meta name="analysis" content="static">
-  <title>atalotto | ロト練習アプリ</title>
+  <title>アタロット | ロト練習アプリ</title>
   <link rel="icon" href="assets/brand.svg">
   <link rel="preload" as="font" href="assets/nunito.woff2" type="font/woff2" crossorigin>
   <link rel="preload" as="image" href="assets/orbit.webp">
@@ -15,9 +15,14 @@
 <body>
   <header class="topbar">
     <div class="bar-inner">
-      <button class="brand" data-act="nav" data-view="home" aria-label="atalotto ホーム">
-        <img src="assets/brand.svg" width="44" height="42" alt="">atalotto
-      </button>
+      <div class="identity">
+        <button class="tool" id="back" data-act="back" aria-label="前の画面に戻る" hidden>
+          <svg class="ico" aria-hidden="true"><use href="assets/icons.svg#chevron-left"/></svg>
+        </button>
+        <button class="brand" data-act="nav" data-view="home" aria-label="アタロット ホーム">
+          <img src="assets/brand.svg" width="40" height="38" alt="">アタロット
+        </button>
+      </div>
       <nav class="tabs" id="tabs" aria-label="メインメニュー"></nav>
       <div class="tools">
         <button class="tool" data-act="nav" data-view="shop" aria-label="ショップ" title="ショップ"><svg class="ico" aria-hidden="true"><use href="assets/icons.svg#shopping-bag"/></svg></button>
@@ -26,6 +31,7 @@
     </div>
   </header>
   <main id="main"></main>
+  <div id="back-cue" aria-hidden="true"><svg class="ico"><use href="assets/icons.svg#chevron-left"/></svg></div>
   <footer class="footer">
     <button data-act="nav" data-view="help">遊び方</button>
     <button data-act="nav" data-view="history">履歴</button>
@@ -38,6 +44,7 @@
   <div id="toasts" class="toasts" aria-live="polite"></div>
   <canvas id="fx" class="fx"></canvas>
   <script src="js/journal.js"></script>
+  <script src="js/gestures.js"></script>
   <!-- js/boot.js が保存データを復元してから js/app.js を読み込む -->
   <script src="js/boot.js"></script>
 </body>
