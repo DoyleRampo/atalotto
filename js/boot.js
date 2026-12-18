@@ -13,6 +13,8 @@
   window.AtalottoStore = {
     persist(json) {
       if (Prefs) Prefs.set({ key: KEY, value: json }).catch(() => {});
+      // クラウドへのバックアップ（js/cloud.js）に変更を知らせる
+      window.dispatchEvent(new Event('atalotto:saved'));
     },
     clear() {
       if (Prefs) Prefs.remove({ key: KEY }).catch(() => {});
@@ -33,10 +35,16 @@
     } catch (e) { /* 読めなければ localStorage のデータで起動する */ }
   }
 
-  function startApp() {
+  function load(src) {
     const s = document.createElement('script');
-    s.src = 'js/app.js';
+    s.src = src;
     document.body.appendChild(s);
+  }
+  function startApp() {
+    load('js/app.js');
+    // クラウドバックアップ（Firebase）は、設定があるときだけ後から読み込む（js/firebase-config.js）
+    const emulator = new URLSearchParams(location.search).get('emulator') === '1';
+    if (window.ATALOTTO_FIREBASE || emulator) load('js/cloud.js');
   }
 
   restore().then(startApp, startApp);

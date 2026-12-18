@@ -1392,12 +1392,99 @@
           <input type="number" min="0" max="100" step="1" value="${st.dailyLimit}" data-setting="dailyLimit"></div>
       </section>
       <section class="card">
+        <h3 style="margin-top:0">バックアップと引き継ぎ</h3>
+        <div data-cloud-status>${cloudStatusHTML()}</div>
+      </section>
+      <section class="card">
         <h3 style="margin-top:0">データ</h3>
-        <p class="muted" style="font-size:.85rem">日記・履歴・AIレポートはこのブラウザに保存されます。AI分析時の送信内容は「AI分析」から設定できます。</p>
+        <p class="muted" style="font-size:.85rem">日記・履歴・AIレポートはこの端末に保存され、バックアップが有効ならクラウドにも保存されます。AI分析時の送信内容は「AI分析」から設定できます。</p>
         <button class="btn danger" data-act="reset">すべてのデータを消去</button>
       </section>
     `;
   }
+  // ---------------------------------------------------------------------
+  // バックアップと引き継ぎ（js/cloud.js）
+  // ---------------------------------------------------------------------
+  const Cloud = () => window.AtalottoCloud;
+  const esc = text => String(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+  function cloudStatusHTML() {
+    const c = Cloud() && Cloud().status();
+    if (!c || !c.enabled) {
+      return `<p class="muted" style="font-size:.85rem">クラウドバックアップは準備中です。今はこの端末にだけ保存しています。</p>`;
+    }
+    const last = c.lastSyncAt ? new Date(c.lastSyncAt).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
+    const state = c.syncing ? '保存中…' : c.error ? `<span style="color:var(--bad)">${esc(c.error)}</span>` : c.signedIn ? '自動でバックアップしています' : '接続しています…';
+    return `
+      <p style="margin-bottom:.4rem">${state}</p>
+      <p class="muted" style="font-size:.85rem">最終バックアップ：${last}${c.transferId ? `<br>引き継ぎ ID：<b>${esc(c.transferId.replace(/(.{4})(?=.)/g, '$1-'))}</b>` : ''}</p>
+      <p class="muted" style="font-size:.85rem">機種変更やアプリの入れ直しのときは、引き継ぎコードを発行しておくと、別の端末で同じデータを続けられます。</p>
+      <div class="modal-actions" style="justify-content:flex-start;flex-wrap:wrap">
+        <button class="btn" data-act="cloud-issue" ${c.signedIn ? '' : 'disabled'}>${c.transferId ? '引き継ぎパスワードを再発行' : '引き継ぎコードを発行'}</button>
+        <button class="btn" data-act="cloud-restore">引き継ぎコードで復元</button>
+      </div>`;
+  }
+  window.addEventListener('atalotto:cloud', () => {
+    $$('[data-cloud-status]').forEach(el => { el.innerHTML = cloudStatusHTML(); });
+  });
+  function confirmIssue() {
+    const again = Cloud().status().transferId;
+    showModal(`
+      <h2 id="dialog-title">${again ? '引き継ぎパスワードを再発行' : '引き継ぎコードを発行'}</h2>
+      <p>別の端末でこのデータを続けるための ID とパスワードを${again ? '作り直します。<b>前のパスワードは使えなくなります。</b>' : '発行します。'}</p>
+      <p class="muted" style="font-size:.85rem">パスワードはこのあと一度だけ表示します。スクリーンショットやメモで保存してください。</p>
+      <div class="modal-actions">
+        <button class="btn" data-act="modal-close">キャンセル</button>
+        <button class="btn primary" data-act="cloud-issue-go">発行する</button>
+      </div>`);
+  }
+  async function doIssue(button) {
+    button.disabled = true;
+    try {
+      const { id, password } = await Cloud().issueTransfer();
+      showModal(`
+        <h2 id="dialog-title">引き継ぎコード</h2>
+        <p>別の端末で「設定 → 引き継ぎコードで復元」に入力してください。</p>
+        <div class="card" style="user-select:text;font-variant-numeric:tabular-nums">
+          <div class="muted" style="font-size:.8rem">ID</div><div style="font-size:1.3rem;font-weight:800;letter-spacing:.05em">${esc(id)}</div>
+          <div class="muted" style="font-size:.8rem;margin-top:.6rem">パスワード</div><div style="font-size:1.3rem;font-weight:800;letter-spacing:.05em">${esc(password)}</div>
+        </div>
+        <p class="muted" style="font-size:.85rem"><b>パスワードはもう表示できません。</b>忘れたときは、この端末で再発行できます。</p>
+        <div class="modal-actions"><button class="btn primary" data-act="modal-close">保存した</button></div>`);
+    } catch (err) {
+      button.disabled = false;
+      toast(`発行できませんでした：${Cloud().errorText(err)}`, 'warn');
+    }
+  }
+  function confirmRestore() {
+    showModal(`
+      <h2 id="dialog-title">引き継ぎコードで復元</h2>
+      <p>発行した ID とパスワードを入力してください。<b>この端末の今のデータは、引き継いだデータに置き換わります。</b></p>
+      <label class="muted" style="font-size:.85rem" for="tf-id">ID</label>
+      <input id="tf-id" class="field" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XX" style="width:100%;margin-bottom:.6rem">
+      <label class="muted" style="font-size:.85rem" for="tf-pw">パスワード</label>
+      <input id="tf-pw" class="field" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX" style="width:100%">
+      <div class="modal-actions">
+        <button class="btn" data-act="modal-close">キャンセル</button>
+        <button class="btn primary" data-act="cloud-restore-go">復元する</button>
+      </div>`);
+  }
+  async function doRestore(button) {
+    const id = $('#tf-id').value, password = $('#tf-pw').value;
+    if (!id.trim() || !password.trim()) { toast('ID とパスワードを入力してください。', 'warn'); return; }
+    button.disabled = true;
+    button.textContent = '復元しています…';
+    try {
+      stopDraw();
+      await Cloud().restoreWithTransfer(id, password);
+      toast('データを引き継ぎました。');
+      location.reload();
+    } catch (err) {
+      button.disabled = false;
+      button.textContent = '復元する';
+      toast(`復元できませんでした：${Cloud().errorText(err)}`, 'warn');
+    }
+  }
+
   function confirmReset() {
     showModal(`
       <h2>すべてのデータを消去</h2>
@@ -1758,11 +1845,25 @@
       case 'reset':
         confirmReset();
         break;
+      case 'cloud-issue':
+        if (Cloud()) confirmIssue();
+        break;
+      case 'cloud-issue-go':
+        doIssue(t);
+        break;
+      case 'cloud-restore':
+        if (Cloud() && Cloud().status().enabled) confirmRestore();
+        else toast('クラウドバックアップは準備中です。', 'warn');
+        break;
+      case 'cloud-restore-go':
+        doRestore(t);
+        break;
       case 'do-reset':
         closeModal();
         stopDraw();
         localStorage.removeItem(STORAGE_KEY);
         if (window.AtalottoStore) window.AtalottoStore.clear();
+        if (Cloud()) Cloud().resetCloud();
         cancelAnalysis();
         S = defaultState();
         clearTicket();

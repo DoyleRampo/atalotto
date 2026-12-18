@@ -4,18 +4,22 @@
   "private": true,
   "description": "ロト練習アプリ（Web / iOS）",
   "scripts": {
-    "build": "node scripts/build-web.js",
+    "build": "npm run build:cloud && node scripts/build-web.js",
     "ios:sync": "npm run build && npx cap sync ios",
     "ios:open": "npx cap open ios",
-    "serve": "python3 -m http.server 8765"
+    "serve": "python3 -m http.server 8765",
+    "build:cloud": "esbuild src/cloud.js --bundle --format=iife --minify --target=es2020,safari16 --legal-comments=linked --outfile=js/cloud.js",
+    "emulators": "npx firebase-tools emulators:start --only auth,firestore --project demo-atalotto"
   },
   "dependencies": {
     "@capacitor/core": "^9.2.0",
-    "@capacitor/preferences": "^9.0.2"
+    "@capacitor/preferences": "^9.0.2",
+    "firebase": "^13.5.1"
   },
   "devDependencies": {
     "@capacitor/cli": "^9.2.0",
-    "@capacitor/ios": "^9.2.0"
+    "@capacitor/ios": "^9.2.0",
+    "esbuild": "^0.28.2"
   },
   "engines": {
     "node": ">=24"

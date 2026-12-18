@@ -110,6 +110,46 @@ npm run ios:open
 
 **ビルド番号**：`<実行番号>.<試行回数>`（例 `12.1`）を自動で付けます。バージョン（例 `1.0`）を上げるときは、Xcode の App ターゲット → General → Version を変えます。
 
+## クラウドバックアップと引き継ぎ（Firebase）
+
+Firebase プロジェクト `atalotto` を使い、データをクラウドにもバックアップします。
+
+- **正本は端末**：今までどおり端末に保存し、クラウドは控えです。通信できなくても普通に遊べて、つながったときに送ります。
+- **登録なし**：起動すると自動で匿名ログインし、本人の領域だけを読み書きします（`firestore.rules`）。
+- **引き継ぎコード**：「設定 → バックアップと引き継ぎ」で ID とパスワードを発行すると、機種変更・アプリの入れ直し・Web 版から iOS 版への移行のときに、別の端末で同じデータを続けられます。
+- **すべてのデータを消去**：端末とクラウドの両方を消し、新しい匿名ユーザーで始め直します。
+- **書き込みを少なく**：変わった部分だけを、数秒分まとめて 1 回で送ります。
+
+**Firestore の構成**
+
+| 場所 | 中身 |
+|---|---|
+| `users/{uid}` | 所持金・統計・実績・設定などの状態（`state`）と、一覧用の要約（`summary`） |
+| `users/{uid}/plays/{抽選ID}` | 抽選 1 回 = 1 ドキュメント。作成後は書き換えられない |
+| `users/{uid}/ledger/{年-月}` | 入出金をひと月ごとにまとめて追記 |
+| `users/{uid}/diary/{年-月-日}` | 日記 1 日 = 1 ドキュメント |
+
+**Firebase コンソールで一度だけ行う設定**
+
+1. 「プロジェクトの設定」→「マイアプリ」でウェブアプリを追加し、表示された `firebaseConfig` を `js/firebase-config.js` の `window.ATALOTTO_FIREBASE` に入れます（公開してよい値です）。これを入れるまで、クラウドの機能は動きません。
+2. 「Authentication」→「ログイン方法」で **匿名** と **メール / パスワード** を有効にします（メール / パスワードは引き継ぎコードに使います。メールは送りません）。
+3. 「Firestore Database」→「データベースを作成」で、ロケーション **asia-northeast1（東京）**、**本番環境モード** で作ります。
+4. セキュリティルールを反映します。どちらかで行います。
+   - GitHub のシークレット `FIREBASE_SERVICE_ACCOUNT` にサービスアカウントの JSON キーを入れると、`firestore.rules` を変えて `develop` にプッシュするたびに自動で反映します（`.github/workflows/firebase.yml`）。
+   - または Firebase コンソールの「Firestore Database」→「ルール」に `firestore.rules` の中身を貼って公開します。
+
+**手元で試す（エミュレータ）**
+
+Java 25 以上が必要です。本物の Firebase には触れません。
+
+```bash
+npm run emulators
+```
+
+別のターミナルで `python3 server.py` を起動し、http://localhost:8765/?emulator=1 を開きます。
+
+**コードを変えたとき**：`src/cloud.js` を変えたら `npm run build:cloud` で `js/cloud.js` を作り直し、両方をコミットします（Web 版は `js/cloud.js` を読み込みます）。
+
 ## ファイル構成
 
 ```
@@ -118,6 +158,9 @@ css/style.css   見た目
 js/boot.js      起動処理（iOS 版の保存データを復元してから app.js を読み込む）
 js/app.js       抽選・当たり判定・お金・画面の切り替え
 js/journal.js   日記と分析画面、当選率の集計
+js/firebase-config.js  Firebase の接続設定
+js/cloud.js     クラウドバックアップと引き継ぎ（src/cloud.js から npm run build:cloud で作る）
+src/cloud.js    js/cloud.js の元のコード
 css/journal.css 日記と分析画面のスタイル
 assets/         イラスト、Nunito フォント、Lucide アイコン、ライセンス
 server.py       ローカル配信と OpenAI Responses API への接続
@@ -125,14 +168,17 @@ scripts/        iOS 用に Web のファイルを www/ へコピーするスク�
 ios/            iOS アプリの Xcode プロジェクト（Capacitor）
 capacitor.config.json  Capacitor の設定
 .github/workflows/testflight.yml  develop へのプッシュで TestFlight にアップロード
+.github/workflows/firebase.yml    セキュリティルールを Firebase に反映
+firestore.rules Firestore のセキュリティルール
+firebase.json   Firebase CLI とエミュレータの設定
 仕様書.md        アプリの仕様書
 ```
 
 ## データの保存
 
-- 日記・所持金・履歴・設定・最新のAIレポートはブラウザの localStorage に保存します。
+- 日記・所持金・履歴・設定・最新のAIレポートはブラウザの localStorage に保存します。Firebase の設定がある場合は、同じデータを本人だけが読み書きできるクラウド（Cloud Firestore）にもバックアップします。
 - AI分析時には日記の選択項目と買い方別などの集計を OpenAI に送信します。参加日のメモ本文とその日の当選口数・購入口数は「メモ本文も送る」をオンにした場合のみ送ります。自動分析とメモ送信は初期設定でオフです。ローカルサーバーには保存せず、Responses API には `store: false` を指定しています。
-- 端末・ブラウザ・URLごとに別々のデータになります。
+- 端末・ブラウザ・URLごとに別々のデータになります。別の端末で続けるときは、引き継ぎコードを使います。
 - 消去したいときは、アプリの「設定」→「すべてのデータを消去」を使います。
 
 ## 仕様
