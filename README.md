@@ -131,7 +131,7 @@ Firebase プロジェクト `atalotto` を使い、データをクラウドに�
 
 **Firebase コンソールで一度だけ行う設定**
 
-1. 「プロジェクトの設定」→「マイアプリ」でウェブアプリを追加し、表示された `firebaseConfig` を `js/firebase-config.js` の `window.ATALOTTO_FIREBASE` に入れます（公開してよい値です）。これを入れるまで、クラウドの機能は動きません。
+1. 「プロジェクトの設定」→「マイアプリ」でウェブアプリを追加し、表示された `firebaseConfig` を `js/firebase-config.js` の `window.ATALOTTO_FIREBASE` に入れます（公開してよい値です。設定済み）。
 2. 「Authentication」→「ログイン方法」で **匿名** と **メール / パスワード** を有効にします（メール / パスワードは引き継ぎコードに使います。メールは送りません）。
 3. 「Firestore Database」→「データベースを作成」で、ロケーション **asia-northeast1（東京）**、**本番環境モード** で作ります。
 4. セキュリティルールを反映します。どちらかで行います。
