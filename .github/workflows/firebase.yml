@@ -46,6 +46,17 @@ jobs:
           fi
           echo "ready=true" >> "$GITHUB_OUTPUT"
           printf '%s' "$SERVICE_ACCOUNT" > "$RUNNER_TEMP/sa.json"
+          # 中身が正しい形か確かめる（秘密の値は表示しない）
+          node -e '
+            const fs = require("fs");
+            let j;
+            try { j = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); }
+            catch { console.log("::error::FIREBASE_SERVICE_ACCOUNT が JSON として読めません。ダウンロードした .json ファイルの中身を全部貼ってください"); process.exit(1); }
+            const missing = ["type", "project_id", "private_key", "client_email"].filter(k => !j[k]);
+            console.log(`type=${j.type} project_id=${j.project_id} 足りない項目=${missing.join(",") || "なし"}`);
+            if (j.type !== "service_account" || missing.length) { console.log("::error::サービスアカウントの JSON キーではありません"); process.exit(1); }
+            if (j.project_id !== "atalotto") { console.log("::error::別のプロジェクトのキーです（project_id が atalotto ではありません）"); process.exit(1); }
+          ' "$RUNNER_TEMP/sa.json"
           echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/sa.json" >> "$GITHUB_ENV"
 
       - name: セキュリティルールとインデックスを反映
