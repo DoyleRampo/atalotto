@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ja">
+<html lang="ja" data-ga4="G-V1N0JMRTND" data-surface="lp">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -21,6 +21,7 @@
   <link rel="preload" href="media/rounded.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="media/lucky.webp" as="image">
   <link rel="stylesheet" href="page.css">
+  <script src="analytics.js"></script>
   <script defer src="page.js"></script>
 </head>
 <body id="top">
@@ -35,14 +36,14 @@
     <header class="wrap">
       <a class="brand" href="#top"><img src="play/assets/app-icon.png" width="46" height="46" alt="">アタロット</a>
       <nav id="links">
-        <a href="#play" data-en="How to play">遊び方</a>
-        <a href="#diary" data-en="Your diary">日記と振り返り</a>
-        <a href="#faq" data-en="FAQ">よくある質問</a>
+        <a href="#play" data-track="lp_nav" data-en="How to play">遊び方</a>
+        <a href="#diary" data-track="lp_nav" data-en="Your diary">日記と振り返り</a>
+        <a href="#faq" data-track="lp_nav" data-en="FAQ">よくある質問</a>
       </nav>
       <div class="actions">
-        <a class="lang" hreflang="en" href="?lang=en" aria-label="English"><svg aria-hidden="true"><use href="#globe"/></svg><span data-en="JP">EN</span></a>
-        <a class="launch" href="play/"><span data-en="Play free">無料で遊ぶ</span><svg aria-hidden="true"><use href="#arrow"/></svg></a>
-        <button class="menu" aria-label="メニュー" aria-controls="links" aria-expanded="false"><span></span><span></span></button>
+        <a class="lang" data-track="language_switch" hreflang="en" href="?lang=en" aria-label="English"><svg aria-hidden="true"><use href="#globe"/></svg><span data-en="JP">EN</span></a>
+        <a class="launch" href="play/" data-track="cta_click" data-cta="header"><span data-en="Play free">無料で遊ぶ</span><svg aria-hidden="true"><use href="#arrow"/></svg></a>
+        <button class="menu" data-track="menu_toggle" aria-label="メニュー" aria-controls="links" aria-expanded="false"><span></span><span></span></button>
       </div>
     </header>
     <div class="intro wrap">
@@ -56,11 +57,11 @@
         <img src="media/lucky.webp" width="1200" height="1200" fetchpriority="high" alt="">
       </div>
       <div class="start">
-        <a href="play/" class="primary"><span data-en="Play for free">無料で遊んでみる</span><svg aria-hidden="true"><use href="#arrow"/></svg></a>
+        <a href="play/" class="primary" data-track="cta_click" data-cta="hero"><span data-en="Play for free">無料で遊んでみる</span><svg aria-hidden="true"><use href="#arrow"/></svg></a>
         <p data-en="No sign-up · Opens in Japanese">登録不要・ブラウザですぐに遊べます</p>
       </div>
     </div>
-    <a class="scroll" href="#play" aria-label="遊び方へ"><span>SCROLL</span><svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    <a class="scroll" href="#play" data-track="lp_nav" aria-label="遊び方へ"><span>SCROLL</span><svg aria-hidden="true"><use href="#arrow"/></svg></a>
     <div class="wave"></div>
   </div>
 
@@ -69,15 +70,15 @@
       <p class="label">HOW TO PLAY</p>
       <h2><span data-en="From your picks">数字を選んで、</span><br><em data-en="to the big reveal.">ドキドキの抽選へ。</em></h2>
       <div class="choices">
-        <button type="button" data-screen="02-pick" aria-controls="play-image" aria-pressed="true">
+        <button type="button" data-track="feature_preview" data-screen="02-pick" aria-controls="play-image" aria-pressed="true">
           <span class="number">01</span><span><strong data-en="Choose your numbers">好きな数字を選ぶ</strong>
           <span data-en="Pick Loto 7, Loto 6 or Mini Loto. Try a birthday, a lucky number or a random Quick Pick.">ロト7、ロト6、ミニロトの3種類。誕生日で選んでも、クイックピックにおまかせしてもOK。</span></span>
         </button>
-        <button type="button" data-screen="03-draw" aria-controls="play-image" aria-pressed="false">
+        <button type="button" data-track="feature_preview" data-screen="03-draw" aria-controls="play-image" aria-pressed="false">
           <span class="number">02</span><span><strong data-en="Watch the draw">抽選を見守る</strong>
           <span data-en="The drum spins after a ten-second countdown. Watch the balls roll out one at a time, or skip ahead.">10秒のカウントダウンで抽選スタート。ドラムからひとつずつ出てくる数字に注目！</span></span>
         </button>
-        <button type="button" data-screen="04-result" aria-controls="play-image" aria-pressed="false">
+        <button type="button" data-track="feature_preview" data-screen="04-result" aria-controls="play-image" aria-pressed="false">
           <span class="number">03</span><span><strong data-en="Count your matches">結果をチェック</strong>
           <span data-en="Compare the main and bonus numbers with your picks. You can revisit every recent draw in your history.">自分の数字と本数字、ボーナス数字を見比べよう。気になる結果はあとから履歴でも確認できます。</span></span>
         </button>
@@ -95,12 +96,12 @@
         <h2><span data-en="Remember more">当たった日も、</span><br><em data-en="than the numbers.">そうじゃない日も。</em></h2>
         <p class="description" data-en="“I saw a rainbow, so I picked 7.” Save little moments alongside your draws. Over time, they become a diary of your days.">「虹を見たから、今日は7にした。」<br>そんなひとことを抽選結果と一緒に残せば、いつもの運だめしが、あなただけの日記に。</p>
         <div class="choices">
-          <button type="button" data-screen="05-diary" aria-controls="diary-image" aria-pressed="true">
+          <button type="button" data-track="feature_preview" data-screen="05-diary" aria-controls="diary-image" aria-pressed="true">
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5Q17 3 12 6v14"/></svg>
             <span><strong data-en="Record a mood">今日の気分を記録</strong>
             <span data-en="Tap a mood, tag an activity or write a note. It’s all optional, even on days without a draw.">気分や行動をタグで選んだり、自由にメモしたり。抽選をしない日にも書けます。</span></span>
           </button>
-          <button type="button" data-screen="06-review" aria-controls="diary-image" aria-pressed="false">
+          <button type="button" data-track="feature_preview" data-screen="06-review" aria-controls="diary-image" aria-pressed="false">
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 20v-7m8 7V4m8 16V9"/></svg>
             <span><strong data-en="30-day review">30日間を振り返る</strong>
             <span data-en="Compare past results by mood, activity and how you picked your numbers. Each new draw is random.">気分や行動、数字の選び方ごとに、過去の結果を見比べられます。抽選は毎回ランダムです。</span></span>
@@ -144,7 +145,7 @@
     <img src="play/assets/app-icon.png" width="86" height="86" loading="lazy" alt="">
     <h2 data-en="What’s your lucky number?">今日のラッキーナンバーは？</h2>
     <div class="start">
-      <a href="play/" class="primary"><span data-en="Play for free">無料で遊んでみる</span><svg aria-hidden="true"><use href="#arrow"/></svg></a>
+      <a href="play/" class="primary" data-track="cta_click" data-cta="final"><span data-en="Play for free">無料で遊んでみる</span><svg aria-hidden="true"><use href="#arrow"/></svg></a>
       <p data-en="No sign-up · Opens in Japanese">登録不要・ブラウザですぐに遊べます</p>
     </div>
   </section>
@@ -152,7 +153,7 @@
   <footer class="wrap">
     <a class="brand" href="#top"><img src="play/assets/app-icon.png" width="40" height="40" alt="">アタロット</a>
     <p data-en="An unofficial simulator for entertainment. All funds are virtual. No ticket sales, cash payouts or prizes.">練習・娯楽用の非公式アプリです。金額はすべて仮想で、実際の宝くじの購入・換金はできません。</p>
-    <a class="up" href="#top" aria-label="ページの先頭へ"><svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    <a class="up" href="#top" data-track="back_to_top" aria-label="ページの先頭へ"><svg aria-hidden="true"><use href="#arrow"/></svg></a>
   </footer>
 </body>
 </html>

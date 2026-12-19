@@ -150,6 +150,42 @@ npm run emulators
 
 **コードを変えたとき**：`src/cloud.js` を変えたら `npm run build:cloud` で `js/cloud.js` を作り直し、両方をコミットします（Web 版は `js/cloud.js` を読み込みます）。
 
+## アクセス解析（Google アナリティクス 4）
+
+アプリ・LP・LP のデモの利用状況を GA4 に送ります（`js/analytics.js`）。測定 ID は Firebase の設定にある `G-V1N0JMRTND` です。
+
+- **どこから来たか**：イベントに `surface` を付けます。`app`（アプリ。iOS アプリも含む）、`lp`（LP）、`demo`（LP から遊ぶデモ）の3つです。iOS アプリかどうかは、ユーザープロパティ `app_platform`（`ios` / `web`）で分かります。
+- **送らないもの**：日記の本文、選んだ数字、氏名やメールアドレスは送りません。広告用の機能（Google シグナル・広告のパーソナライズ）も使いません。
+- **オフにできる**：アプリの「設定 → 利用状況の分析」をオフにすると、何も送りません。
+- **ユーザー ID**：Firebase に匿名ログインすると、その ID を GA4 のユーザー ID にします。引き継いだ端末も同じ人として数えます。
+- **手元では送らない**：localhost では送りません。URL に `?ga_debug=1` を付けると送るので、GA4 の「管理 → DebugView」で確認できます。
+
+**主なイベント**
+
+| イベント | いつ | 主なパラメータ |
+|---|---|---|
+| `page_view` | アプリの画面が変わったとき・LP を開いたとき | `screen_name` |
+| `ui_click` | アプリのボタンを押したとき（数字を1つずつ選ぶ操作は除く） | `action`, `target`, `label`, `screen_name` |
+| `cta_click` | LP の「無料で遊ぶ」を押したとき | `cta_location`（header / hero / final） |
+| `lp_nav` / `feature_preview` / `faq_open` / `language_switch` | LP のメニュー・画面例の切り替え・よくある質問・言語切り替え | `target`, `label` |
+| `login_bonus` / `streak_bonus` | ログインボーナス・連続ログインボーナス | `streak`, `login_days` |
+| `ticket_purchase` | ロトを買ったとき | `lottery`, `lines`, `cost`, `use_pass`, `quick_lines` |
+| `draw_complete` / `draw_skip` | 抽選が終わったとき・スキップしたとき | `lottery`, `best_rank`, `prize`, `net` |
+| `pass_purchase` / `skin_purchase` | パス・スキンを買ったとき | `price`, `skin_id` |
+| `unlock_achievement` | 実績を達成したとき | `achievement_id` |
+| `diary_create` / `ai_analysis` | 日記を初めて書いたとき・AI 分析をしたとき | `mood`, `result` |
+| `transfer_issue` / `transfer_restore` | 引き継ぎコードを発行・復元したとき | |
+| `rest_reminder` / `setting_change` / `analytics_opt_out` | 休憩のすすめ・設定の変更・分析をオフにしたとき | `setting`, `value` |
+
+**GA4 で一度だけ行う設定**
+
+1. 「管理 → カスタム定義 → カスタムディメンションを作成」で、次のイベントパラメータを登録します（登録したものだけがレポートに出ます）：`surface`, `screen_name`, `action`, `target`, `label`, `cta_location`, `lottery`, `best_rank`, `achievement_id`, `setting`。ユーザースコープで `app_platform` も登録します。
+2. 「管理 → イベント」で `cta_click`（LP から遊び始めた）と `ticket_purchase`（ロトを買った）を **キーイベント** にします。
+3. 「管理 → データの収集」で **Google シグナルはオフ** のままにします（iOS の「トラッキング」扱いにしないため）。
+4. 「管理 → データ保持」で、イベントデータの保持期間を **14 か月** にします。
+
+`js/analytics.js` を変えたら `npm run sync:analytics` を実行し、LP 用のコピー（`lp/analytics.js`、`lp/play/js/analytics.js`）も一緒にコミットします。
+
 ## ファイル構成
 
 ```
@@ -159,6 +195,8 @@ js/boot.js      起動処理（iOS 版の保存データを復元してから ap
 js/app.js       抽選・当たり判定・お金・画面の切り替え
 js/journal.js   日記と分析画面、当選率の集計
 js/firebase-config.js  Firebase の接続設定
+js/analytics.js Google アナリティクス 4 の計測（LP 用に lp/ にもコピー）
+lp/             LP（lp/index.html）と、LP から遊ぶデモ（lp/play/）
 js/cloud.js     クラウドバックアップと引き継ぎ（src/cloud.js から npm run build:cloud で作る）
 src/cloud.js    js/cloud.js の元のコード
 css/journal.css 日記と分析画面のスタイル
