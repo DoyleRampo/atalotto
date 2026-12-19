@@ -72,3 +72,11 @@ document.querySelectorAll('.dust').forEach((sky, section) => {
   }
   sky.append(stars);
 });
+
+// よくある質問を開いたら数える（js/analytics.js）
+document.querySelectorAll('#faq details').forEach((item, index) => {
+  item.addEventListener('toggle', () => {
+    if (!item.open || !window.AtalottoAnalytics) return;
+    window.AtalottoAnalytics.track('faq_open', { target: 'q' + (index + 1), label: item.querySelector('summary').textContent.trim() });
+  });
+});

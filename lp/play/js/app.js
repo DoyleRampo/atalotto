@@ -116,6 +116,13 @@
   // ユーティリティ
   // =====================================================================
   const $ = (sel, root = document) => root.querySelector(sel);
+  // アクセス解析（js/analytics.js）。読み込まれていなければ何もしない
+  const track = (name, params) => { if (window.AtalottoAnalytics) window.AtalottoAnalytics.track(name, params); };
+  const SCREEN_TITLES = {
+    home: 'ホーム', play: 'ロト購入', draw: '抽選', result: '結果', shop: 'ショップ', records: '記録', history: '履歴',
+    achievements: '実績', help: '遊び方', settings: '設定', diary: '日記', analysis: 'AI分析',
+  };
+  const trackScreen = page => { if (window.AtalottoAnalytics) window.AtalottoAnalytics.page(page, SCREEN_TITLES[page]); };
   const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
   const fmtYen = n => `${Math.round(n).toLocaleString('ja-JP')}円`;
   const fmtSigned = n => (n > 0 ? '+' : n < 0 ? '−' : '±') + fmtYen(Math.abs(n));
@@ -263,8 +270,10 @@
     S.lastBonusDate = d;
     S.loginDays += 1;
     addLedger('login', LOGIN_BONUS, `${d} のログインボーナス`);
+    track('login_bonus', { streak: S.streak, login_days: S.loginDays });
     if (S.streak % STREAK_DAYS === 0) {
       addLedger('streak', STREAK_BONUS, `${S.streak}日連続ログイン`);
+      track('streak_bonus', { streak: S.streak });
     }
     save();
     checkAchievements();
@@ -353,6 +362,10 @@
     };
     noteActivity(now);
     save();
+    track('ticket_purchase', {
+      lottery: type, lines: lines.length, cost, use_pass: usePass ? 1 : 0,
+      quick_lines: S.pending.methods.filter(m => m !== 'manual').length,
+    });
   }
 
   function settle() {
@@ -380,6 +393,7 @@
     S.plays.unshift(p);
     if (S.plays.length > 300) S.plays.length = 300;
     S.pending = null;
+    track('draw_complete', { lottery: p.type, lines: p.lines.length, best_rank: p.best || 0, prize: p.win, net: p.win - p.cost, big_win: p.bigWin ? 1 : 0 });
     checkAchievements();
     save();
     return p;
@@ -390,6 +404,7 @@
       if (!S.achievements[a.id] && a.test(S)) {
         S.achievements[a.id] = Date.now();
         addLedger('achievement', a.reward, a.name);
+        track('unlock_achievement', { achievement_id: a.id });
         toast(`実績「${a.name}」達成！ +${fmtYen(a.reward)}`, 'good');
       }
     }
@@ -412,6 +427,7 @@
     if ($('#modal').open || view === 'draw') return;
     activeSince = now;
     const ds = S.stats.daily[today()] || { spent: 0 };
+    track('rest_reminder', { plays_today: playsToday() });
     showModal(`
       <h2>少し休憩しませんか？</h2>
       <p>30分続けて遊んでいます。</p>
@@ -501,6 +517,7 @@
     view = page;
     viewParam = param;
     render();
+    trackScreen(page);
     window.scrollTo({ top: scroll });
     if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
       main.animate([
@@ -1119,6 +1136,7 @@
     const now = Date.now();
     S.passUntil = Math.max(now, S.passUntil) + PASS_DAYS * DAY;
     addLedger('pass', -PASS_PRICE, `1週間 買い放題パス（${fmtDateTime(S.passUntil)}まで）`);
+    track('pass_purchase', { price: PASS_PRICE });
     save();
     toast('買い放題パスを購入しました。', 'good');
     render();
@@ -1144,6 +1162,7 @@
     const k = SKINS.find(x => x.id === id);
     if (!k || S.money < k.price || S.skins.owned.includes(id)) return;
     addLedger('skin', -k.price, `${SKIN_SLOTS[k.slot]}「${k.name}」`);
+    track('skin_purchase', { skin_id: id, price: k.price });
     S.skins.owned.push(id);
     S.skins[k.slot] = id;
     save();
@@ -1393,6 +1412,8 @@
           <label class="switch"><input type="checkbox" data-setting="fast" ${st.fast ? 'checked' : ''}><span></span></label></div>
         <div class="setting"><div><b>1日の参加回数の上限</b><br><small>0 にすると上限なし。遊びすぎ防止に。</small></div>
           <input type="number" min="0" max="100" step="1" value="${st.dailyLimit}" data-setting="dailyLimit"></div>
+        <div class="setting"><div><b>利用状況の分析</b><br><small>どの画面やボタンがよく使われるかを匿名で送り、改善に使います（Google アナリティクス）。日記の内容や選んだ数字は送りません。</small></div>
+          <label class="switch"><input type="checkbox" data-setting="analytics" ${!window.AtalottoAnalytics || window.AtalottoAnalytics.enabled() ? 'checked' : ''}><span></span></label></div>
       </section>
       <section class="card">
         <h3 style="margin-top:0">データ</h3>
@@ -1439,6 +1460,7 @@
     const hasContent = entry.mood || entry.activities?.length || entry.strategies?.length || entry.memo?.trim();
     if (hasContent) S.diary[day] = entry;
     else delete S.diary[day];
+    if (!previous && hasContent) track('diary_create', { mood: entry.mood || undefined, past_day: day === today() ? 0 : 1 });
     const oldReport = S.ai.report;
     if (previous && (!hasContent || S.ai.notes && previous.memo !== entry.memo)) S.ai.report = null;
     S.ai.changed = true;
@@ -1506,9 +1528,11 @@
       S.ai.report = { text, days: data.days, date: today() };
       S.ai.lastRun = Date.now();
       S.ai.changed = false;
+      track('ai_analysis', { result: 'success', days: data.days });
       if (save() && view !== 'analysis') toast('AIレポートができました。', 'good');
     } catch (error) {
       if (analysisRequest !== request) return;
+      track('ai_analysis', { result: error.message === '429' ? 'limit' : 'error' });
       analysisError = error.message === '429' ? '利用上限に達しました。時間をおいて再試行してください。' :
         'AI分析が完了しませんでした。通信とサーバーの設定をご確認ください。';
       if (view !== 'analysis') toast(analysisError, 'warn');
@@ -1739,6 +1763,7 @@
         doBuy();
         break;
       case 'skip':
+        if (S.pending) track('draw_skip', { lottery: S.pending.type });
         Sound.ensure();
         finishDraw();
         break;
@@ -1801,6 +1826,15 @@
     }
     const key = e.target.dataset.setting;
     if (!key) return;
+    if (key === 'analytics') {
+      if (window.AtalottoAnalytics) {
+        if (!e.target.checked) track('analytics_opt_out');
+        window.AtalottoAnalytics.setEnabled(e.target.checked);
+      }
+      toast(e.target.checked ? '利用状況の分析をオンにしました。' : '利用状況の分析をオフにしました。');
+      return;
+    }
+    track('setting_change', { setting: key, value: String(key === 'dailyLimit' ? e.target.value : e.target.checked) });
     if (key === 'dailyLimit') {
       const v = Math.max(0, Math.min(100, Math.floor(+e.target.value || 0)));
       S.settings.dailyLimit = v;
@@ -1872,6 +1906,7 @@
   }
   checkDaily();
   render();
+  trackScreen(view);
   weeklyAnalysis();
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) weeklyAnalysis();
