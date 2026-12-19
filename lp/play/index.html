@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="analysis" content="static">
+  <title>アタロット | ロト練習アプリ</title>
+  <link rel="icon" type="image/png" sizes="180x180" href="assets/app-icon.png">
+  <link rel="apple-touch-icon" href="assets/app-icon.png">
+  <link rel="preload" as="font" href="assets/nunito.woff2" type="font/woff2" crossorigin>
+  <link rel="preload" as="image" href="assets/orbit.webp">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/journal.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="bar-inner">
+      <div class="identity">
+        <button class="tool" id="back" data-act="back" aria-label="前の画面に戻る" hidden>
+          <svg class="ico" aria-hidden="true"><use href="assets/icons.svg#chevron-left"/></svg>
+        </button>
+        <button class="brand" data-act="nav" data-view="home" aria-label="アタロット ホーム">
+          <img src="assets/app-icon.png" width="40" height="40" alt="">アタロット
+        </button>
+      </div>
+      <nav class="tabs" id="tabs" aria-label="メインメニュー"></nav>
+      <div class="tools">
+        <button class="tool" data-act="nav" data-view="shop" aria-label="ショップ" title="ショップ"><svg class="ico" aria-hidden="true"><use href="assets/icons.svg#shopping-bag"/></svg></button>
+        <button class="tool" data-act="nav" data-view="settings" aria-label="設定" title="設定"><svg class="ico" aria-hidden="true"><use href="assets/icons.svg#settings"/></svg></button>
+      </div>
+    </div>
+  </header>
+  <main id="main"></main>
+  <div id="back-cue" aria-hidden="true"><svg class="ico"><use href="assets/icons.svg#chevron-left"/></svg></div>
+  <footer class="footer">
+    <button data-act="nav" data-view="help">遊び方</button>
+    <button data-act="nav" data-view="history">履歴</button>
+    <button data-act="nav" data-view="achievements">実績</button>
+    <p>練習・娯楽用アプリです。アプリ内のお金はすべて仮想のもので、実際の宝くじの購入・換金はできません。</p>
+  </footer>
+  <dialog id="modal" class="modal" aria-labelledby="dialog-title">
+    <div class="modal-card" id="modal-card"></div>
+  </dialog>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+  <canvas id="fx" class="fx"></canvas>
+  <script src="js/journal.js"></script>
+  <script src="js/gestures.js"></script>
+  <!-- js/boot.js が保存データを復元してから js/app.js を読み込む -->
+  <script src="js/boot.js"></script>
+</body>
+</html>
