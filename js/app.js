@@ -120,7 +120,7 @@
   const track = (name, params) => { if (window.AtalottoAnalytics) window.AtalottoAnalytics.track(name, params); };
   const SCREEN_TITLES = {
     home: 'ホーム', play: 'ロト購入', draw: '抽選', result: '結果', shop: 'ショップ', records: '記録', history: '履歴',
-    achievements: '実績', help: '遊び方', settings: '設定', diary: '日記', analysis: 'AI分析',
+    achievements: '実績', help: '遊び方', settings: '設定', diary: '日記', analysis: 'AI分析', studio: 'Studio',
   };
   const trackScreen = page => { if (window.AtalottoAnalytics) window.AtalottoAnalytics.page(page, SCREEN_TITLES[page]); };
   const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -582,9 +582,12 @@
     </nav>` : '';
     const balance = ['play', 'draw', 'shop'].includes(view) ?
       `<div class="compact-wallet"><span class="coin"></span>所持金 <b>${fmtYen(S.money)}</b><span id="status"></span></div>` : '';
+    document.body.dataset.page = view;
+    document.body.classList.toggle('studio-theme', studioActive && studioTheme);
     $('#main').innerHTML = balance + recordMenu + VIEWS[view]();
     renderHeader();
     if (AFTER[view]) AFTER[view]();
+    if (view === 'studio') loadStudioProduct();
   }
 
   function renderHeader() {
@@ -628,17 +631,21 @@
         </button>`;
     }).join('');
     return `
+      <div class="home-intro"><div><span class="eyebrow"><i></i> DAILY PLAY</span>
+        <h1>今日のアタロット</h1><p>数字を選んで、抽選を楽しもう。</p></div>
+        <button class="intro-help" data-act="nav" data-view="help">${icon('circle-help')}<span>遊び方</span></button></div>
       <section class="hero">
         <div class="hero-art"></div>
         <div class="hero-copy">
-          <h1>${icon('wallet')}現在の所持金</h1>
+          <span class="hero-kicker">VIRTUAL WALLET</span>
+          <h2>${icon('wallet')}所持金</h2>
           <div class="money ${S.money >= 1000000 ? 'long' : ''}"><span class="coin"></span><b id="money">${S.money.toLocaleString('ja-JP')}<small>円</small></b></div>
           <button class="login" data-act="bonus">${icon('gift')}連続ログイン <b>${S.streak}日目</b>${icon('chevron-right')}</button>
         </div>
       </section>
       <section class="lotteries">
         <div class="section-heading">
-          <h2>${icon('ticket')}ロトを選ぶ</h2>
+          <h2>ロトを選ぶ</h2>
           <span id="status"></span>
           <button class="text-btn help" data-act="nav" data-view="help">${icon('circle-help')}遊び方</button>
         </div>
@@ -1417,6 +1424,10 @@
         <div data-cloud-status>${cloudStatusHTML()}</div>
       </section>
       <section class="card">
+        <h3 style="margin-top:0">初回ガイド</h3>
+        <button class="btn" data-act="welcome-open">遊び方の案内を見る</button>
+      </section>
+      <section class="card">
         <h3 style="margin-top:0">データ</h3>
         <p class="muted" style="font-size:.85rem">日記・履歴・AIレポートはこの端末に保存され、バックアップが有効ならクラウドにも保存されます。AI分析時の送信内容は「AI分析」から設定できます。</p>
         <button class="btn danger" data-act="reset">すべてのデータを消去</button>
@@ -1646,8 +1657,117 @@
     $('[data-act="diary-remove"]').hidden = !S.diary[diaryDate];
   });
 
+  // Studio は抽選条件を変更しない、外観と記録のオプション。
+  const STUDIO_PRODUCT = 'com.doyle.atalotto.studio.monthly';
+  const studioPlugin = () => window.Capacitor?.Plugins?.AtalottoStudio;
+  let studioActive = false;
+  let studioTheme = localStorage.getItem('atalotto.studio.theme') !== 'off';
+  let studioProduct = null;
+  let studioLoading = false;
+  let studioBusy = false;
+  let welcomeStep = 0;
+  function saveStudioTheme() { localStorage.setItem('atalotto.studio.theme', studioTheme ? 'on' : 'off'); }
+  async function refreshStudio() {
+    const plugin = studioPlugin();
+    if (!plugin) return;
+    try {
+      const result = await plugin.status();
+      studioActive = result.active === true;
+      if (view === 'studio' || view === 'home') render();
+    } catch { /* StoreKit が利用できないときは無料版を維持 */ }
+  }
+  async function loadStudioProduct() {
+    const plugin = studioPlugin();
+    if (!plugin || studioProduct || studioLoading) return;
+    studioLoading = true;
+    try { studioProduct = await plugin.product({ id: STUDIO_PRODUCT }); }
+    catch { studioProduct = { unavailable: true }; }
+    finally {
+      studioLoading = false;
+      if (view === 'studio') {
+        $('#main').innerHTML = studioView();
+      }
+    }
+  }
+  function studioView() {
+    const available = !!studioPlugin();
+    const price = studioProduct?.price;
+    return `<div class="home-intro"><div><span class="eyebrow"><i></i> MEMBERSHIP</span>
+      <h1>アタロット Studio</h1><p>自分らしい見た目と、記録の持ち出し。</p></div></div>
+      <section class="studio-banner"><span class="hero-kicker">ATALOTTO STUDIO</span>
+        <h2>あなたの記録を、<br>もっと自由に。</h2><p>抽選の確率や当選額は変わりません。</p><div class="studio-sphere" aria-hidden="true">✦</div></section>
+      <section class="card studio-benefits"><h2>Studio でできること</h2>
+        <div><b>✦　オーロラテーマ</b><p>ホームを特別なカラーに切り替えられます。</p></div>
+        <div><b>↗　参加記録の CSV 書き出し</b><p>端末に残っている参加履歴を表計算ソフトで振り返れます。</p></div>
+        ${studioActive ? `<div class="row"><button class="btn primary" data-act="studio-theme">${studioTheme ? 'テーマを標準に戻す' : 'テーマを適用'}</button>
+          <button class="btn" data-act="studio-export">CSV を書き出す</button></div>` :
+          `<p class="muted">${available ? price ? `月額 ${esc(price)}・自動更新` : studioLoading ? '料金を取得しています…' : '現在、商品情報を取得できません。' : '購入は iOS アプリで利用できます。'}</p>
+          <div class="row"><button class="btn primary" data-act="studio-buy" ${!price || studioBusy ? 'disabled' : ''}>月額プランを確認</button>
+          <button class="btn" data-act="nav" data-view="home">無料版を使う</button></div>`}
+        ${available ? `<button class="text-btn" data-act="studio-restore" ${studioBusy ? 'disabled' : ''}>購入を復元</button>` : ''}
+        <small>月額プランは Apple のサブスクリプションです。更新や解約は Apple のサブスクリプション設定から行えます。</small>
+        ${available ? '<button class="text-btn" data-act="studio-manage">サブスクリプションを管理</button>' : ''}
+        ${available && studioProduct?.unavailable ? '<button class="text-btn" data-act="studio-retry">料金を再取得</button>' : ''}
+        <button class="text-btn" data-act="studio-terms">プランの利用条件</button>
+      </section>`;
+  }
+  async function purchaseStudio() {
+    if (!studioPlugin() || !studioProduct?.price || studioBusy) return;
+    studioBusy = true;
+    track('studio_purchase_started');
+    try {
+      const r = await studioPlugin().purchase({ id: STUDIO_PRODUCT });
+      if (r.active) { studioActive = true; track('studio_purchase_completed'); toast('Studio が有効になりました。'); }
+      else toast('購入は完了していません。');
+    } catch { toast('購入を完了できませんでした。', 'warn'); }
+    finally { studioBusy = false; if (view === 'studio') render(); }
+  }
+  async function restoreStudio() {
+    if (!studioPlugin() || studioBusy) return;
+    studioBusy = true;
+    try {
+      const r = await studioPlugin().restore();
+      studioActive = r.active === true;
+      toast(studioActive ? '購入を復元しました。' : '有効な Studio の購入はありません。');
+    } catch { toast('購入を復元できませんでした。', 'warn'); }
+    finally { studioBusy = false; if (view === 'studio') render(); }
+  }
+  async function exportStudio() {
+    if (!studioActive) return;
+    const rows = [['日時','種類','口数','購入額','当選額'], ...S.plays.map(p =>
+      [new Date(p.at).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' }), LOTTOS[p.type]?.name || '', p.lines.length, p.cost || 0, p.win || 0])];
+    const csv = '\uFEFF' + rows.map(row => row.map(v => '"' + String(v).replaceAll('"', '""') + '"').join(',')).join('\r\n');
+    try {
+      if (studioPlugin()) await studioPlugin().shareCSV({ csv });
+      else {
+        const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+        const a = document.createElement('a'); a.href = url; a.download = 'atalotto-records.csv'; a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+    } catch { toast('書き出しを完了できませんでした。', 'warn'); }
+  }
+  function drawWelcome() {
+    const d = $('#welcome');
+    d.innerHTML = welcomeStep === 0 ? `<div class="welcome-art"><span>✦</span></div>
+      <div class="welcome-copy"><span class="eyebrow"><i></i> WELCOME · 1 / 2</span>
+      <h2 id="welcome-title">数字を選ぶ楽しさを、<br>毎日の小さな遊びに。</h2>
+      <p>ロトの数字選びから抽選、日記まで。仮想のお金で自由に体験できます。</p>
+      <button class="btn primary" data-act="welcome-next">はじめる →</button>
+      <button class="text-btn" data-act="welcome-finish">スキップしてホームへ</button>
+      <button class="text-btn" data-act="welcome-restore">引き継ぎコードでログイン</button></div>` :
+      `<div class="welcome-copy"><span class="eyebrow"><i></i> GUIDE · 2 / 2</span>
+      <h2 id="welcome-title">遊び方はかんたん</h2>
+      <ol><li>ロトの種類を選ぶ</li><li>数字を選ぶか、クイックピックを使う</li><li>仮想円で参加して抽選を見る</li></ol>
+      <p>実際の宝くじの購入・換金はできません。日記と記録は無料で使えます。</p>
+      <button class="btn primary" data-act="welcome-finish">ホームへ進む</button>
+      <button class="text-btn" data-act="welcome-restore">引き継ぎコードでログイン</button></div>`;
+  }
+  function finishWelcome() {
+    localStorage.setItem('atalotto.welcome.v1', 'done');
+    if ($('#welcome').open) $('#welcome').close();
+  }
   const VIEWS = {
-    diary: diaryView, analysis: analysisView,
+    diary: diaryView, analysis: analysisView, studio: studioView,
     home: homeView, play: playView, draw: drawView, result: resultView, shop: shopView,
     records: recordsView, history: historyView, achievements: achievementsView, help: helpView, settings: settingsView,
   };
@@ -1723,6 +1843,33 @@
     const act = t.dataset.act;
     const L = LOTTOS[sel.type];
     switch (act) {
+      case 'welcome-open':
+        welcomeStep = 0; drawWelcome(); $('#welcome').showModal(); break;
+      case 'welcome-next':
+        track('welcome_step', { step: 2 });
+        welcomeStep = 1; drawWelcome(); break;
+      case 'welcome-finish':
+        track('welcome_complete', { step: welcomeStep + 1 });
+        finishWelcome(); break;
+      case 'welcome-restore':
+        finishWelcome(); if (Cloud()?.status().enabled) confirmRestore(); else toast('引き継ぎは現在利用できません。', 'warn'); break;
+      case 'studio-buy':
+        purchaseStudio(); break;
+      case 'studio-restore':
+        restoreStudio(); break;
+      case 'studio-retry':
+        studioProduct = null; render(); break;
+      case 'studio-terms':
+        showModal(`<h2 id="dialog-title">Studio の利用条件</h2>
+          <p>Studio は月額の自動更新サブスクリプションです。料金は購入確認画面で表示され、更新時に Apple Account に請求されます。</p>
+          <p>更新の管理や解約は Apple のサブスクリプション設定から行えます。解約後も支払済み期間の終了までは利用できます。</p>
+          <div class="modal-actions"><button class="btn primary" data-act="modal-close">閉じる</button></div>`); break;
+      case 'studio-manage':
+        studioPlugin()?.manage().catch(() => toast('設定を開けませんでした。', 'warn')); break;
+      case 'studio-theme':
+        if (studioActive) { studioTheme = !studioTheme; saveStudioTheme(); render(); } break;
+      case 'studio-export':
+        exportStudio(); break;
       case 'bonus':
         loginDetails();
         break;
@@ -2003,6 +2150,12 @@
   }
   checkDaily();
   render();
+  refreshStudio();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshStudio(); });
+  if (!localStorage.getItem('atalotto.welcome.v1') && !S.stats.plays && view === 'home') {
+    drawWelcome(); $('#welcome').showModal();
+    $('#welcome').addEventListener('cancel', () => finishWelcome());
+  }
   trackScreen(view);
   weeklyAnalysis();
   document.addEventListener('visibilitychange', () => {

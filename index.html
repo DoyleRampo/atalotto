@@ -11,6 +11,7 @@
   <link rel="preload" as="image" href="assets/orbit.webp">
   <link rel="stylesheet" href="css/style.css">
   <link rel="stylesheet" href="css/journal.css">
+  <link rel="stylesheet" href="css/experience.css">
 </head>
 <body>
   <header class="topbar">
@@ -25,6 +26,7 @@
       </div>
       <nav class="tabs" id="tabs" aria-label="メインメニュー"></nav>
       <div class="tools">
+        <button class="studio-link" data-act="nav" data-view="studio" aria-label="アタロット Studio">✦ <span>Studio</span></button>
         <button class="tool" data-act="nav" data-view="shop" aria-label="ショップ" title="ショップ"><svg class="ico" aria-hidden="true"><use href="assets/icons.svg#shopping-bag"/></svg></button>
         <button class="tool" data-act="nav" data-view="settings" aria-label="設定" title="設定"><svg class="ico" aria-hidden="true"><use href="assets/icons.svg#settings"/></svg></button>
       </div>
@@ -41,6 +43,7 @@
   <dialog id="modal" class="modal" aria-labelledby="dialog-title">
     <div class="modal-card" id="modal-card"></div>
   </dialog>
+  <dialog id="welcome" class="welcome" aria-labelledby="welcome-title"></dialog>
   <div id="toasts" class="toasts" aria-live="polite"></div>
   <canvas id="fx" class="fx"></canvas>
   <script src="js/journal.js"></script>

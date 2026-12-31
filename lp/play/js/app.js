@@ -585,6 +585,7 @@
     </nav>` : '';
     const balance = ['play', 'draw', 'shop'].includes(view) ?
       `<div class="compact-wallet"><span class="coin"></span>所持金 <b>${fmtYen(S.money)}</b><span id="status"></span></div>` : '';
+    document.body.dataset.page = view;
     $('#main').innerHTML = balance + recordMenu + VIEWS[view]();
     renderHeader();
     if (AFTER[view]) AFTER[view]();
@@ -631,17 +632,21 @@
         </button>`;
     }).join('');
     return `
+      <div class="home-intro"><div><span class="eyebrow"><i></i> DAILY PLAY</span>
+        <h1>今日のアタロット</h1><p>数字を選んで、抽選を楽しもう。</p></div>
+        <button class="intro-help" data-act="nav" data-view="help">${icon('circle-help')}<span>遊び方</span></button></div>
       <section class="hero">
         <div class="hero-art"></div>
         <div class="hero-copy">
-          <h1>${icon('wallet')}所持金（仮想）</h1>
+          <span class="hero-kicker">VIRTUAL WALLET</span>
+          <h2>${icon('wallet')}所持金</h2>
           <div class="money ${S.money >= 1000000 ? 'long' : ''}"><span class="coin"></span><b id="money">${S.money.toLocaleString('ja-JP')}<small>円</small></b></div>
           <button class="login" data-act="bonus">${icon('gift')}連続ログイン <b>${S.streak}日目</b>${icon('chevron-right')}</button>
         </div>
       </section>
       <section class="lotteries">
         <div class="section-heading">
-          <h2>${icon('ticket')}ロトを選ぶ</h2>
+          <h2>ロトを選ぶ</h2>
           <span id="status"></span>
           <button class="text-btn help" data-act="nav" data-view="help">${icon('circle-help')}遊び方</button>
         </div>
@@ -657,7 +662,7 @@
         </section>
         <button class="card insight" data-act="nav" data-view="analysis">
           <span class="insight-art" aria-hidden="true"><i></i><i></i><i></i>${icon('sparkles')}</span>
-          <span><strong>${deviceOnly ? '30日間を振り返る' : 'AIで振り返る'}</strong>
+          <span><strong>AIで振り返る</strong>
           <span>${S.ai.report ? '前回の分析レポートを見る' : '気分や行動と当選結果の傾向をチェック'}</span>
           <b>分析を見る ${icon('arrow-right')}</b></span>
         </button>
@@ -1564,6 +1569,26 @@
     $('[data-act="diary-remove"]').hidden = !S.diary[diaryDate];
   });
 
+  let welcomeStep = 0;
+  function drawWelcome() {
+    const d = $('#welcome');
+    d.innerHTML = welcomeStep === 0 ? `<div class="welcome-art"><span>✦</span></div>
+      <div class="welcome-copy"><span class="eyebrow"><i></i> WELCOME · 1 / 2</span>
+      <h2 id="welcome-title">数字を選ぶ楽しさを、<br>毎日の小さな遊びに。</h2>
+      <p>ロトの数字選びから抽選、日記まで。仮想のお金で自由に体験できます。</p>
+      <button class="btn primary" data-act="welcome-next">はじめる →</button>
+      <button class="text-btn" data-act="welcome-finish">スキップしてホームへ</button></div>` :
+      `<div class="welcome-copy"><span class="eyebrow"><i></i> GUIDE · 2 / 2</span>
+      <h2 id="welcome-title">遊び方はかんたん</h2>
+      <ol><li>ロトの種類を選ぶ</li><li>数字を選ぶか、クイックピックを使う</li><li>仮想円で参加して抽選を見る</li></ol>
+      <p>実際の宝くじの購入・換金はできません。日記と記録は無料で使えます。</p>
+      <button class="btn primary" data-act="welcome-finish">ホームへ進む</button></div>`;
+  }
+  function finishWelcome() {
+    localStorage.setItem('atalotto.welcome.lp.v1', 'done');
+    if ($('#welcome').open) $('#welcome').close();
+  }
+
   const VIEWS = {
     diary: diaryView, analysis: analysisView,
     home: homeView, play: playView, draw: drawView, result: resultView, shop: shopView,
@@ -1641,6 +1666,10 @@
     const act = t.dataset.act;
     const L = LOTTOS[sel.type];
     switch (act) {
+      case 'welcome-next':
+        welcomeStep = 1; drawWelcome(); break;
+      case 'welcome-finish':
+        finishWelcome(); break;
       case 'bonus':
         loginDetails();
         break;
@@ -1906,6 +1935,10 @@
   }
   checkDaily();
   render();
+  if (!localStorage.getItem('atalotto.welcome.lp.v1') && !S.stats.plays && view === 'home') {
+    drawWelcome(); $('#welcome').showModal();
+    $('#welcome').addEventListener('cancel', () => finishWelcome());
+  }
   trackScreen(view);
   weeklyAnalysis();
   document.addEventListener('visibilitychange', () => {
