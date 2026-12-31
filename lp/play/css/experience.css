@@ -100,3 +100,7 @@ main { padding-top: 34px; }
 @media (prefers-reduced-motion: reduce) {
   .welcome *, .studio-sphere { animation: none !important; transition: none !important; }
 }
+.daily-bonus-art { display: flex; align-items: center; justify-content: center; gap: 16px; padding: 18px 0; color: #a06bed; font-size: 24px; }
+.daily-bonus-art .coin { font-size: 96px; }
+.daily-bonus-amount { color: var(--accent); font-size: 30px; font-weight: 950; margin: 4px 0 10px; }
+.reminder-heading { display: grid; gap: 2px; padding: 6px 0 10px; }

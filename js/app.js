@@ -252,6 +252,7 @@
   // ログインボーナス・日付の切り替え
   // =====================================================================
   let lastDayChecked = null;
+  let pendingDailyBonus = null;
   function checkDaily() {
     const now = Date.now();
     const d = jstDate(now);
@@ -271,12 +272,27 @@
     S.loginDays += 1;
     addLedger('login', LOGIN_BONUS, `${d} のログインボーナス`);
     track('login_bonus', { streak: S.streak, login_days: S.loginDays });
-    if (S.streak % STREAK_DAYS === 0) {
+    const streakExtra = S.streak % STREAK_DAYS === 0 ? STREAK_BONUS : 0;
+    if (streakExtra) {
       addLedger('streak', STREAK_BONUS, `${S.streak}日連続ログイン`);
       track('streak_bonus', { streak: S.streak });
     }
     save();
     checkAchievements();
+    pendingDailyBonus = { amount: LOGIN_BONUS, extra: streakExtra, streak: S.streak };
+  }
+
+  function presentDailyBonus() {
+    if (!pendingDailyBonus || document.hidden || view === 'draw' || $('#modal').open || $('#welcome').open) return;
+    const bonus = pendingDailyBonus;
+    pendingDailyBonus = null;
+    showModal(`<div class="daily-bonus-art" aria-hidden="true"><span>✦</span><span class="coin"></span><span>✦</span></div>
+      <h2>今日のボーナスを GET！</h2>
+      <p class="daily-bonus-amount">+ ${fmtYen(bonus.amount)}</p>
+      <p>仮想円を所持金に追加しました。連続ログイン ${bonus.streak}日目</p>
+      ${bonus.extra ? `<p class="notice ok">連続ログインボーナス +${fmtYen(bonus.extra)} も追加しました。</p>` : ''}
+      <div class="modal-actions"><button class="btn" data-act="daily-reminders">通知を設定</button>
+      <button class="btn primary" data-act="modal-close">受け取った</button></div>`);
   }
 
   // =====================================================================
@@ -588,6 +604,7 @@
     renderHeader();
     if (AFTER[view]) AFTER[view]();
     if (view === 'studio') loadStudioProduct();
+    if (view === 'settings') { paintReminders(); readReminders(); }
   }
 
   function renderHeader() {
@@ -1410,6 +1427,7 @@
     return `
       <h2>設定</h2>
       <section class="card">
+        <div data-reminder-settings></div>
         <div class="setting"><div><b>効果音</b><br><small>抽選音・当選音を鳴らす</small></div>
           <label class="switch"><input type="checkbox" data-setting="sound" ${st.sound ? 'checked' : ''}><span></span></label></div>
         <div class="setting"><div><b>高速抽選（パス利用中のみ）</b><br><small>カウントダウン3秒・簡易演出。${'4等以上'}（ミニロトは3等以上）の当たりは通常の演出</small></div>
@@ -1766,6 +1784,50 @@
     localStorage.setItem('atalotto.welcome.v1', 'done');
     if ($('#welcome').open) $('#welcome').close();
   }
+  // ローカル通知は iOS の許可と端末設定に合わせて管理する。
+  const reminderPlugin = () => window.Capacitor?.Plugins?.AtalottoStudio;
+  let reminderState = null;
+  let reminderBusy = false;
+  let reminderQueue = Promise.resolve();
+  function reminderSettingsHTML() {
+    if (!reminderPlugin()) return '<div class="setting"><div><b>ログイン通知</b><br><small>通知は iOS アプリで設定できます。</small></div></div>';
+    const denied = reminderState?.authorization === 'denied';
+    return `<div class="reminder-heading"><b>ログイン通知</b><small>日本時間で通知します。いつでも変更できます。</small></div>
+      ${[['morning','朝の通知','毎朝 9:00 に今日のボーナスをお知らせ'],['noon','昼のリマインド','未ログインの日は 12:15 にお知らせ']].map(([key,label,desc]) =>
+        `<div class="setting"><div><b>${label}</b><br><small>${desc}</small></div>
+          <label class="switch"><input type="checkbox" data-reminder="${key}" aria-label="${label}" ${reminderState?.[key] ? 'checked' : ''} ${reminderBusy || !reminderState || denied ? 'disabled' : ''}><span></span></label></div>`).join('')}
+      ${denied ? '<button class="btn small" data-act="reminder-settings">iPhone の通知設定を開く</button>' : ''}
+      <small>アプリを開いた日に予定を更新します。通知には iPhone の許可が必要です。</small>`;
+  }
+  function paintReminders() {
+    const el = $('[data-reminder-settings]');
+    if (el) el.innerHTML = reminderSettingsHTML();
+  }
+  async function readReminders() {
+    const plugin = reminderPlugin();
+    if (!plugin) return;
+    try { reminderState = await plugin.reminderStatus(); } catch { reminderState = null; }
+    paintReminders();
+  }
+  function syncReminders() {
+    const plugin = reminderPlugin();
+    if (!plugin) return;
+    reminderQueue = reminderQueue.catch(() => {}).then(() => plugin.syncReminders({ lastBonusDate: S.lastBonusDate || '' })).catch(() => {});
+  }
+  async function changeReminder(key, enabled) {
+    if (!['morning', 'noon'].includes(key) || reminderBusy || !reminderState) return;
+    reminderBusy = true;
+    const options = { morning: !!reminderState.morning, noon: !!reminderState.noon, lastBonusDate: S.lastBonusDate || '' };
+    options[key] = enabled;
+    paintReminders();
+    try {
+      await reminderQueue;
+      reminderState = await reminderPlugin().setReminders(options);
+      if (reminderState.authorization === 'denied') toast('通知が許可されていません。iPhone の設定から変更できます。', 'warn');
+      else toast('通知設定を更新しました。');
+    } catch { toast('通知設定を更新できませんでした。', 'warn'); await readReminders(); }
+    finally { reminderBusy = false; paintReminders(); }
+  }
   const VIEWS = {
     diary: diaryView, analysis: analysisView, studio: studioView,
     home: homeView, play: playView, draw: drawView, result: resultView, shop: shopView,
@@ -1843,6 +1905,10 @@
     const act = t.dataset.act;
     const L = LOTTOS[sel.type];
     switch (act) {
+      case 'daily-reminders':
+        closeModal(); go('settings'); $('[data-reminder-settings]')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); break;
+      case 'reminder-settings':
+        reminderPlugin()?.openNotificationSettings().catch(() => toast('設定を開けませんでした。', 'warn')); break;
       case 'welcome-open':
         welcomeStep = 0; drawWelcome(); $('#welcome').showModal(); break;
       case 'welcome-next':
@@ -2051,6 +2117,10 @@
   });
 
   document.addEventListener('change', e => {
+    if (e.target.dataset.reminder) {
+      changeReminder(e.target.dataset.reminder, e.target.checked);
+      return;
+    }
     if (e.target.id === 'diary-date') {
       if (e.target.validity.valid && e.target.value) openDiary(e.target.value);
       else e.target.value = diaryDate;
@@ -2103,11 +2173,13 @@
     if (jstDate(now) !== lastDayChecked) {
       checkDaily();
       if (view !== 'draw') render();
+      syncReminders();
       weeklyAnalysis();
     }
     if (now > S.lastSeen) S.lastSeen = now;
     renderHeader();
     $$('[data-live="eligibility"]').forEach(el => { el.innerHTML = eligibilityHTML(); });
+    presentDailyBonus();
     checkRest(now);
   }, 1000);
   // Every action saves immediately. Avoid overwriting newer entries when another tab closes.
@@ -2151,14 +2223,23 @@
   checkDaily();
   render();
   refreshStudio();
+  readReminders();
+  syncReminders();
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshStudio(); });
   if (!localStorage.getItem('atalotto.welcome.v1') && !S.stats.plays && view === 'home') {
     drawWelcome(); $('#welcome').showModal();
     $('#welcome').addEventListener('cancel', () => finishWelcome());
   }
+  presentDailyBonus();
   trackScreen(view);
   weeklyAnalysis();
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) weeklyAnalysis();
+    if (!document.hidden) {
+      if (jstDate(Date.now()) !== lastDayChecked) { checkDaily(); if (view !== 'draw') render(); }
+      syncReminders();
+      readReminders();
+      presentDailyBonus();
+      weeklyAnalysis();
+    }
   });
 })();

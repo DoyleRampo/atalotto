@@ -252,6 +252,7 @@
   // ログインボーナス・日付の切り替え
   // =====================================================================
   let lastDayChecked = null;
+  let pendingDailyBonus = null;
   function checkDaily() {
     const now = Date.now();
     const d = jstDate(now);
@@ -271,12 +272,26 @@
     S.loginDays += 1;
     addLedger('login', LOGIN_BONUS, `${d} のログインボーナス`);
     track('login_bonus', { streak: S.streak, login_days: S.loginDays });
-    if (S.streak % STREAK_DAYS === 0) {
+    const streakExtra = S.streak % STREAK_DAYS === 0 ? STREAK_BONUS : 0;
+    if (streakExtra) {
       addLedger('streak', STREAK_BONUS, `${S.streak}日連続ログイン`);
       track('streak_bonus', { streak: S.streak });
     }
     save();
     checkAchievements();
+    pendingDailyBonus = { amount: LOGIN_BONUS, extra: streakExtra, streak: S.streak };
+  }
+
+  function presentDailyBonus() {
+    if (!pendingDailyBonus || document.hidden || view === 'draw' || $('#modal').open || $('#welcome').open) return;
+    const bonus = pendingDailyBonus;
+    pendingDailyBonus = null;
+    showModal(`<div class="daily-bonus-art" aria-hidden="true"><span>✦</span><span class="coin"></span><span>✦</span></div>
+      <h2>今日のボーナスを GET！</h2>
+      <p class="daily-bonus-amount">+ ${fmtYen(bonus.amount)}</p>
+      <p>仮想円を所持金に追加しました。連続ログイン ${bonus.streak}日目</p>
+      ${bonus.extra ? `<p class="notice ok">連続ログインボーナス +${fmtYen(bonus.extra)} も追加しました。</p>` : ''}
+      <div class="modal-actions"><button class="btn primary" data-act="modal-close">受け取った</button></div>`);
   }
 
   // =====================================================================
@@ -1893,6 +1908,7 @@
     if (now > S.lastSeen) S.lastSeen = now;
     renderHeader();
     $$('[data-live="eligibility"]').forEach(el => { el.innerHTML = eligibilityHTML(); });
+    presentDailyBonus();
     checkRest(now);
   }, 1000);
   // Every action saves immediately. Avoid overwriting newer entries when another tab closes.
@@ -1939,6 +1955,7 @@
     drawWelcome(); $('#welcome').showModal();
     $('#welcome').addEventListener('cancel', () => finishWelcome());
   }
+  presentDailyBonus();
   trackScreen(view);
   weeklyAnalysis();
   document.addEventListener('visibilitychange', () => {

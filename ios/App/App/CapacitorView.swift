@@ -2,6 +2,7 @@ import SwiftUI
 import Capacitor
 import StoreKit
 import UIKit
+import UserNotifications
 
 // Capacitor の起動時に Studio の StoreKit 連携を登録する。
 final class AtalottoBridgeViewController: CAPBridgeViewController {
@@ -28,7 +29,11 @@ public class AtalottoStudioPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "purchase", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "restore", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "manage", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "shareCSV", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "shareCSV", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "reminderStatus", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setReminders", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "syncReminders", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "openNotificationSettings", returnType: CAPPluginReturnPromise)
     ]
     private let productID = "com.doyle.atalotto.studio.monthly"
 
@@ -127,4 +132,119 @@ public class AtalottoStudioPlugin: CAPPlugin, CAPBridgedPlugin {
             } catch { call.reject("CSV を作成できませんでした。") }
         }
     }
+
+    // ログイン通知は端末内で予約する。日付はボーナスと同じ日本時間。
+    private let notificationPrefix = "atalotto.daily."
+    private let morningKey = "atalotto.reminders.morning"
+    private let noonKey = "atalotto.reminders.noon"
+
+    private func reminderSnapshot() async -> [String: Any] {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        let authorization: String
+        switch settings.authorizationStatus {
+        case .authorized, .provisional, .ephemeral: authorization = "authorized"
+        case .denied: authorization = "denied"
+        default: authorization = "notDetermined"
+        }
+        return [
+            "authorization": authorization,
+            "morning": UserDefaults.standard.bool(forKey: morningKey),
+            "noon": UserDefaults.standard.bool(forKey: noonKey)
+        ]
+    }
+
+    private func scheduleReminders(lastBonusDate: String) async throws {
+        let center = UNUserNotificationCenter.current()
+        let pending = await center.pendingNotificationRequests()
+        center.removePendingNotificationRequests(withIdentifiers: pending
+            .filter { $0.identifier.hasPrefix(notificationPrefix) }.map { $0.identifier })
+        let state = await reminderSnapshot()
+        guard state["authorization"] as? String == "authorized" else { return }
+        let morning = UserDefaults.standard.bool(forKey: morningKey)
+        let noon = UserDefaults.standard.bool(forKey: noonKey)
+        guard morning || noon else { return }
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+        let formatter = DateFormatter()
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        let now = Date()
+        let today = calendar.startOfDay(for: now)
+        // 最大 62 件。アプリを開くたびに先の予定を更新する。
+        for offset in 0...30 {
+            guard let day = calendar.date(byAdding: .day, value: offset, to: today) else { continue }
+            let date = formatter.string(from: day)
+            if date == lastBonusDate { continue }
+            for (enabled, kind, hour, minute, title, body) in [
+                (morning, "morning", 9, 0, "今日の 5,000 円を GET", "アタロットを開いて、今日の仮想円ボーナスを受け取ろう。"),
+                (noon, "noon", 12, 15, "今日のボーナスはまだです", "今日の 5,000 円（仮想円）をアタロットで受け取れます。")
+            ] where enabled {
+                guard let fire = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day),
+                      fire > now else { continue }
+                let content = UNMutableNotificationContent()
+                content.title = title
+                content.body = body
+                content.sound = .default
+                var components = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: fire)
+                components.timeZone = calendar.timeZone
+                let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
+                let request = UNNotificationRequest(identifier: notificationPrefix + date + "." + kind,
+                                                    content: content, trigger: trigger)
+                try await center.add(request)
+            }
+        }
+    }
+
+    @objc func reminderStatus(_ call: CAPPluginCall) {
+        Task { call.resolve(await reminderSnapshot()) }
+    }
+
+    @objc func setReminders(_ call: CAPPluginCall) {
+        let morning = call.getBool("morning") ?? false
+        let noon = call.getBool("noon") ?? false
+        let date = call.getString("lastBonusDate") ?? ""
+        Task {
+            do {
+                var allowed = true
+                if morning || noon {
+                    let center = UNUserNotificationCenter.current()
+                    let settings = await center.notificationSettings()
+                    if settings.authorizationStatus == .notDetermined {
+                        allowed = try await center.requestAuthorization(options: [.alert, .sound, .badge])
+                    } else {
+                        allowed = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
+                    }
+                }
+                UserDefaults.standard.set(allowed && morning, forKey: morningKey)
+                UserDefaults.standard.set(allowed && noon, forKey: noonKey)
+                try await scheduleReminders(lastBonusDate: date)
+                call.resolve(await reminderSnapshot())
+            } catch { call.reject("通知設定を更新できませんでした。") }
+        }
+    }
+
+    @objc func syncReminders(_ call: CAPPluginCall) {
+        let date = call.getString("lastBonusDate") ?? ""
+        Task {
+            do {
+                try await scheduleReminders(lastBonusDate: date)
+                call.resolve()
+            } catch { call.reject("通知を予約できませんでした。") }
+        }
+    }
+
+    @objc func openNotificationSettings(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            guard let url = URL(string: UIApplication.openSettingsURLString) else {
+                call.reject("設定を開けませんでした。")
+                return
+            }
+            let opened = await UIApplication.shared.open(url)
+            if opened { call.resolve() } else { call.reject("設定を開けませんでした。") }
+        }
+    }
+
 }
